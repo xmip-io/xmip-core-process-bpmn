@@ -1,7 +1,7 @@
 # xmip-core-process-bpmn
 
 BPMN 2.0, the default Work Process design format, a technology of
-[xmip-core-process](https://github.com/IlleNilsson/xmip-core-process)
+[xmip-core-process](https://github.com/xmip-io/xmip-core-process)
 (ADR-0066, amendment 2026-10-22). The owner, 2026-10-22: *there are BPEL
 solutions out there, no need to reinvent the wheel unless we have to*, *go with
 the best functionality agreeing with Xmip licensing*, and of BPMN 2.0, *It can

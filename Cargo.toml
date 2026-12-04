@@ -3,7 +3,7 @@ name = "xmip-core-process-bpmn"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-process-bpmn"
+repository = "https://github.com/xmip-io/xmip-core-process-bpmn"
 description = "BPMN 2.0 Work Process design format: a diagram with its BPMN DI, read offline against the schemas it ships, compiled to the one Work Process program. A xmip-core-process technology."
 publish.workspace = true
 
