@@ -1,13 +1,16 @@
 # xmip-core-process-bpmn
 
-BPMN 2.0, the default Work Process design format, a technology of
+BPMN 2.0 (Business Process Model and Notation), the default Work Process
+design format, a technology of
 [xmip-core-process](https://github.com/xmip-io/xmip-core-process)
 (ADR-0066, amendment 2026-10-22). The owner, 2026-10-22: *there are BPEL
-solutions out there, no need to reinvent the wheel unless we have to*, *go with
-the best functionality agreeing with Xmip licensing*, and of BPMN 2.0, *It can
-not be the only choice, just the default one.*
+solutions out there, no need to reinvent the wheel unless we have to*, *go
+with the best functionality agreeing with Xmip licensing*, and of BPMN 2.0,
+*It can not be the only choice, just the default one.* BPEL is the Business
+Process Execution Language.
 
-`Bpmn` reads a `.bpmn` design — OMG's BPMN 2.0 XML with its BPMN DI, as
+`Bpmn` reads a `.bpmn` design — the Object Management Group's (OMG) BPMN
+2.0 XML (Extensible Markup Language) with its BPMN Diagram Interchange, as
 every BPMN tool writes it — and compiles its one executable process to the
 Work Process program. What Xmip adds is in BPMN's own extension elements, in
 the namespace `urn:xmip:process:1`, so other tools open the design and keep
