@@ -17,11 +17,25 @@ const ORDER_IN_PARTS: &str = include_str!("design/order-in-parts.bpmn");
 /// Thirty days, the design's deadline, in nanoseconds.
 const THIRTY_DAYS: i128 = 30 * 24 * 3_600 * 1_000_000_000;
 
-fn flow() -> Compiled {
-    let program = Bpmn
-        .compile(ORDER_IN_PARTS, &NoResources)
-        .expect("the design should compile");
-    Compiled::new(program).expect("the program should hold together")
+use help::{flow, refused};
+
+/// What the tests share, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use super::{Bpmn, Compiled, DesignFormat, NoResources, ORDER_IN_PARTS, Refusal, wrapped};
+
+    pub(super) fn flow() -> Compiled {
+        let program = Bpmn
+            .compile(ORDER_IN_PARTS, &NoResources)
+            .expect("the design should compile");
+        Compiled::new(program).expect("the program should hold together")
+    }
+
+    pub(super) fn refused(body: &str) -> Vec<Refusal> {
+        Bpmn.compile(&wrapped(body), &NoResources)
+            .expect_err("the design should be refused")
+    }
 }
 
 /// A Message of the order `order`, carrying `values`.
@@ -184,11 +198,6 @@ fn wrapped(body: &str) -> String {
          <bpmn:sequenceFlow id=\"F2\" sourceRef=\"T\" targetRef=\"E\"/>{body}\
          </bpmn:process></bpmn:definitions>"
     )
-}
-
-fn refused(body: &str) -> Vec<Refusal> {
-    Bpmn.compile(&wrapped(body), &NoResources)
-        .expect_err("the design should be refused")
 }
 
 #[test]

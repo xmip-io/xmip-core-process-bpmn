@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 
+use crate::BpmnError;
 use crate::document::{self, Element};
 use crate::extension::{EXPRESSION, XMIP};
 use crate::schema::MODEL;
@@ -118,6 +119,10 @@ impl Extended {
 /// # Errors
 /// The design does not read, or names nothing the edit names, in words.
 pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
+    edited(text, edit).map_err(|refused| refused.message)
+}
+
+fn edited(text: &str, edit: &Edit) -> Result<String, BpmnError> {
     match edit {
         Edit::Add {
             kind,
@@ -150,8 +155,8 @@ pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
     }
 }
 
-pub(crate) fn named<'a>(root: &'a Element, id: &str) -> Result<&'a Element, String> {
-    find(root, id).ok_or_else(|| format!("the design has no element '{id}'"))
+pub(crate) fn named<'a>(root: &'a Element, id: &str) -> Result<&'a Element, BpmnError> {
+    find(root, id).ok_or_else(|| BpmnError::new(format!("the design has no element '{id}'")))
 }
 
 /// The prefix the design binds `namespace` to, bound first where it binds
@@ -161,7 +166,7 @@ pub(crate) fn bound<'t>(
     text: &'t str,
     namespace: &str,
     wanted: &str,
-) -> Result<(Cow<'t, str>, String), String> {
+) -> Result<(Cow<'t, str>, String), BpmnError> {
     let root = document::read(text)?;
     if let Some(prefix) = splice::prefix(&root, namespace) {
         return Ok((Cow::Borrowed(text), prefix));
@@ -174,7 +179,7 @@ pub(crate) fn bound<'t>(
     ))
 }
 
-fn conditioned(text: &str, flow: &str, condition: Option<&str>) -> Result<String, String> {
+fn conditioned(text: &str, flow: &str, condition: Option<&str>) -> Result<String, BpmnError> {
     let root = document::read(text)?;
     let element = named(&root, flow)?;
     let mut text = match element.child(MODEL, "conditionExpression") {
@@ -197,7 +202,12 @@ fn conditioned(text: &str, flow: &str, condition: Option<&str>) -> Result<String
     Ok(text)
 }
 
-fn extended(text: &str, id: &str, name: Extended, value: Option<&Value>) -> Result<String, String> {
+fn extended(
+    text: &str,
+    id: &str,
+    name: Extended,
+    value: Option<&Value>,
+) -> Result<String, BpmnError> {
     let (text, xmip) = bound(text, XMIP, "xmip")?;
     let (text, model) = bound(&text, MODEL, "bpmn")?;
     let root = document::read(&text)?;
@@ -253,9 +263,12 @@ fn extended(text: &str, id: &str, name: Extended, value: Option<&Value>) -> Resu
     Ok(text)
 }
 
-fn timed(text: &str, id: &str, duration: &str) -> Result<String, String> {
+fn timed(text: &str, id: &str, duration: &str) -> Result<String, BpmnError> {
+    let no_timer = || BpmnError::new(format!("'{id}' is no timer"));
     if codec::civil::read_duration(duration).is_none() {
-        return Err(format!("'{duration}' is no ISO 8601 duration"));
+        return Err(BpmnError::new(format!(
+            "'{duration}' is no ISO 8601 duration"
+        )));
     }
     let (text, model) = bound(text, MODEL, "bpmn")?;
     let root = document::read(&text)?;
@@ -263,7 +276,7 @@ fn timed(text: &str, id: &str, duration: &str) -> Result<String, String> {
         .child(MODEL, "timerEventDefinition")
         .is_none()
     {
-        return Err(format!("'{id}' is no timer"));
+        return Err(no_timer());
     }
     let mut text = text.into_owned();
     for old in ["timeDuration", "timeDate", "timeCycle"] {
@@ -276,7 +289,7 @@ fn timed(text: &str, id: &str, duration: &str) -> Result<String, String> {
     let root = document::read(&text)?;
     let definition = named(&root, id)?
         .child(MODEL, "timerEventDefinition")
-        .ok_or_else(|| format!("'{id}' is no timer"))?;
+        .ok_or_else(no_timer)?;
     let name = splice::qualified(&model, "timeDuration");
     Ok(appended(
         &text,
@@ -289,18 +302,18 @@ fn timed(text: &str, id: &str, duration: &str) -> Result<String, String> {
 pub(crate) fn container<'a>(
     root: &'a Element,
     within: Option<&str>,
-) -> Result<&'a Element, String> {
+) -> Result<&'a Element, BpmnError> {
     match within {
         Some(id) => named(root, id),
         None => root
             .children_named(MODEL, "process")
             .find(|p| p.attribute("isExecutable") == Some("true"))
             .or_else(|| root.child(MODEL, "process"))
-            .ok_or_else(|| "the design has no process".to_string()),
+            .ok_or_else(|| BpmnError::new("the design has no process")),
     }
 }
 
 /// The element holding `id`.
-pub(crate) fn holder_of<'a>(root: &'a Element, id: &str) -> Result<&'a Element, String> {
-    parent_of(root, id).ok_or_else(|| format!("the design has no element '{id}'"))
+pub(crate) fn holder_of<'a>(root: &'a Element, id: &str) -> Result<&'a Element, BpmnError> {
+    parent_of(root, id).ok_or_else(|| BpmnError::new(format!("the design has no element '{id}'")))
 }

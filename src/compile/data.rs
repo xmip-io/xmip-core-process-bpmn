@@ -71,11 +71,8 @@ impl<'d> Builder<'d> {
     /// objects, an Assignment of the Message's context where they target
     /// none, and a step that only goes on where it has neither.
     pub(super) fn task(&mut self, element: &'d Element) -> Option<Shaped<'d>> {
-        let associations: Vec<&Element> = element
+        let (kept, assigned): (Vec<&Element>, Vec<&Element>) = element
             .children_named(MODEL, "dataOutputAssociation")
-            .collect();
-        let (kept, assigned): (Vec<&Element>, Vec<&Element>) = associations
-            .into_iter()
             .partition(|association| target(association).and_then(|t| self.value_of(t)).is_some());
         if !kept.is_empty() && !assigned.is_empty() {
             self.refuse(

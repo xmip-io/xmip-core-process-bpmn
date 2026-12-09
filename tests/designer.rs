@@ -5,13 +5,22 @@
 use xmip_core_process_bpmn::diagram::{Diagram, diagram};
 use xmip_core_process_bpmn::edit::{Edit, Extended, Value, apply};
 
+use help::edited;
+
 const ORDER_APPROVAL: &str = include_str!("design/order-approval.bpmn");
 
-fn edited(text: &str, edit: &str) -> (String, Diagram) {
-    let edit: Edit = serde_json::from_str(edit).expect("the test's edit should read");
-    let text = apply(text, &edit).unwrap_or_else(|why| panic!("{why}"));
-    let drawn = diagram(&text).unwrap_or_else(|why| panic!("{why}\n{text}"));
-    (text, drawn)
+/// What the tests share, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use super::{Diagram, Edit, apply, diagram};
+
+    pub(super) fn edited(text: &str, edit: &str) -> (String, Diagram) {
+        let edit: Edit = serde_json::from_str(edit).expect("the test's edit should read");
+        let text = apply(text, &edit).unwrap_or_else(|why| panic!("{why}"));
+        let drawn = diagram(&text).unwrap_or_else(|why| panic!("{why}\n{text}"));
+        (text, drawn)
+    }
 }
 
 #[test]

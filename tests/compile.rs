@@ -28,9 +28,18 @@ impl LocalResources for Beside {
     }
 }
 
-fn refusals(design: &str) -> Vec<Refusal> {
-    Bpmn.compile(design, &NoResources)
-        .expect_err("the design should be refused")
+use help::refusals;
+
+/// What the tests share, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use super::{Bpmn, DesignFormat, NoResources, Refusal};
+
+    pub(super) fn refusals(design: &str) -> Vec<Refusal> {
+        Bpmn.compile(design, &NoResources)
+            .expect_err("the design should be refused")
+    }
 }
 
 fn wrapped(body: &str) -> String {

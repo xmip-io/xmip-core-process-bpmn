@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use super::{bound, container, holder_of, named};
+use crate::BpmnError;
 use crate::diagram::{di_of, size};
 use crate::document::{self, Element};
 use crate::schema::{BPMN_DI, DC, DI, MODEL};
@@ -18,7 +19,7 @@ pub(super) fn add(
     at: (f64, f64),
     within: Option<&str>,
     attached: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, BpmnError> {
     let (text, model) = bound(text, MODEL, "bpmn")?;
     let text = with_process(&text, &model, within)?;
     let root = document::read(&text)?;
@@ -67,14 +68,14 @@ pub(super) fn add(
             &definition("messageEventDefinition", ""),
         ),
         "errorBoundary" | "timerBoundary" if attached.is_none() => {
-            return Err("a boundary event is added on an activity".to_string());
+            return Err(BpmnError::new("a boundary event is added on an activity"));
         }
         "errorBoundary" => element("boundaryEvent", &definition("errorEventDefinition", "")),
         "timerBoundary" => element(
             "boundaryEvent",
             &definition("timerEventDefinition", &duration),
         ),
-        other => return Err(format!("the designer adds no '{other}'")),
+        other => return Err(BpmnError::new(format!("the designer adds no '{other}'"))),
     };
     let text = appended(&text, holder, &snippet);
     shaped(&text, &id, kind, at)
@@ -86,7 +87,7 @@ fn with_process<'t>(
     text: &'t str,
     model: &str,
     within: Option<&str>,
-) -> Result<Cow<'t, str>, String> {
+) -> Result<Cow<'t, str>, BpmnError> {
     let root = document::read(text)?;
     if within.is_some() || container(&root, None).is_ok() {
         return Ok(Cow::Borrowed(text));
@@ -105,7 +106,7 @@ fn with_process<'t>(
 }
 
 /// The plane every shape is drawn on, added where the design has none.
-fn with_plane(text: &str) -> Result<(String, String, String), String> {
+fn with_plane(text: &str) -> Result<(String, String, String), BpmnError> {
     let (text, di) = bound(text, BPMN_DI, "bpmndi")?;
     let (text, dc) = bound(&text, DC, "dc")?;
     let root = document::read(&text)?;
@@ -127,10 +128,15 @@ fn plane(root: &Element) -> Option<&Element> {
 }
 
 /// The shape of `id`, of `kind`, drawn at `at`.
-fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, String> {
+/// A design that draws on no plane, refused.
+fn no_plane() -> BpmnError {
+    BpmnError::new("the design has no BPMN plane")
+}
+
+fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, BpmnError> {
     let (text, di, dc) = with_plane(text)?;
     let root = document::read(&text)?;
-    let plane = plane(&root).ok_or("the design has no BPMN plane")?;
+    let plane = plane(&root).ok_or_else(no_plane)?;
     let (width, height) = size(kind);
     let expanded = if kind == "subProcess" {
         " isExpanded=\"true\""
@@ -146,7 +152,7 @@ fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String
 }
 
 /// The shape of `id` moved to `at`, and every flow touching it routed again.
-pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, String> {
+pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, BpmnError> {
     let (mut text, _, _) = with_plane(text)?;
     let root = document::read(&text)?;
     let kind = named(&root, id)?.name.as_str();
@@ -160,7 +166,7 @@ pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, Stri
             let bounds = plane(&root)
                 .and_then(|plane| di_of(plane, "BPMNShape", id))
                 .and_then(|shape| shape.child(DC, "Bounds"))
-                .ok_or("the shape went missing")?;
+                .ok_or_else(|| BpmnError::new("the shape went missing"))?;
             attributed(&text, bounds, "x", Some(&at.0.to_string()))
         }
         None => shaped(&text, id, kind, at)?,
@@ -192,7 +198,7 @@ fn bounds_of(root: &Element, id: &str) -> Option<(f64, f64, f64, f64)> {
 
 /// The edge of `flow` drawn again, straight from its source's right side
 /// to its target's left.
-fn routed(text: &str, flow: &str) -> Result<String, String> {
+fn routed(text: &str, flow: &str) -> Result<String, BpmnError> {
     let (mut text, di, _) = with_plane(text)?;
     let (text_di, waypoint_prefix) = bound(&text, DI, "di")?;
     if let Cow::Owned(text_di) = text_di {
@@ -228,7 +234,7 @@ fn routed(text: &str, flow: &str) -> Result<String, String> {
         sy + sh / 2.0,
         ty + th / 2.0
     );
-    let plane = plane(&root).ok_or("the design has no BPMN plane")?;
+    let plane = plane(&root).ok_or_else(no_plane)?;
     Ok(if let Some(edge) = di_of(plane, "BPMNEdge", flow) {
         appended(&text, edge, &points)
     } else {
@@ -239,7 +245,7 @@ fn routed(text: &str, flow: &str) -> Result<String, String> {
 }
 
 /// `source` connected to `target` by a new sequence flow.
-pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, String> {
+pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, BpmnError> {
     let (text, model) = bound(text, MODEL, "bpmn")?;
     let root = document::read(&text)?;
     named(&root, target)?;
@@ -259,7 +265,7 @@ pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, 
 /// `id` taken out with its flows, the boundary events on it and every DI
 /// element drawing any of them; a gateway whose default was one of its
 /// flows has none.
-pub(super) fn remove(text: &str, id: &str) -> Result<String, String> {
+pub(super) fn remove(text: &str, id: &str) -> Result<String, BpmnError> {
     let root = document::read(text)?;
     named(&root, id)?;
     let mut gone = vec![id];
