@@ -2,6 +2,8 @@
 //! edit changes what it means to and nothing else: foreign extensions,
 //! comments and layout are left as written.
 
+use std::borrow::Cow;
+
 use crate::document::Element;
 
 /// The element `id` names, at any depth.
@@ -23,12 +25,19 @@ pub fn parent_of<'a>(root: &'a Element, id: &str) -> Option<&'a Element> {
 }
 
 /// Every element at any depth, in document order.
+#[must_use]
 pub fn every(root: &Element) -> Vec<&Element> {
-    let mut all = vec![root];
-    for child in &root.children {
-        all.extend(every(child));
-    }
+    let mut all = Vec::new();
+    gather(root, &mut all);
     all
+}
+
+/// `element` and every element beneath it, in document order, onto `all`.
+fn gather<'a>(element: &'a Element, all: &mut Vec<&'a Element>) {
+    all.push(element);
+    for child in &element.children {
+        gather(child, all);
+    }
 }
 
 /// The prefix `root` binds `namespace` to: empty for the default namespace,
@@ -46,13 +55,13 @@ pub fn prefix(root: &Element, namespace: &str) -> Option<String> {
     })
 }
 
-/// `name` written with `prefix`.
+/// `name` written with `prefix`: `name` itself where the prefix is empty.
 #[must_use]
-pub fn qualified(prefix: &str, name: &str) -> String {
+pub fn qualified<'n>(prefix: &str, name: &'n str) -> Cow<'n, str> {
     if prefix.is_empty() {
-        name.to_string()
+        Cow::Borrowed(name)
     } else {
-        format!("{prefix}:{name}")
+        Cow::Owned(format!("{prefix}:{name}"))
     }
 }
 
@@ -68,12 +77,11 @@ pub fn replaced(text: &str, (at, until): (usize, usize), with: &str) -> String {
 
 /// The white space a line starts with before `at`.
 #[must_use]
-pub fn indent_of(text: &str, at: usize) -> String {
+pub fn indent_of(text: &str, at: usize) -> &str {
     let line = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    text[line..at]
-        .chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .collect()
+    let before = &text[line..at];
+    let rest = before.trim_start_matches([' ', '\t']);
+    &before[..before.len() - rest.len()]
 }
 
 /// The name an element is written with, its prefix included.
@@ -171,7 +179,8 @@ pub fn unused_id(root: &Element, base: &str) -> String {
         .iter()
         .filter_map(|e| e.attribute("id"))
         .collect();
-    (1..)
+    // One more number than there are identifiers: one of them is free.
+    (1..=ids.len() + 1)
         .map(|n| format!("{base}_{n}"))
         .find(|id| !ids.contains(&id.as_str()))
         .unwrap_or_else(|| base.to_string())

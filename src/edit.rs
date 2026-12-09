@@ -7,6 +7,9 @@
 
 mod drawing;
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use serde::Deserialize;
 
 use crate::document::{self, Element};
@@ -152,16 +155,21 @@ pub(crate) fn named<'a>(root: &'a Element, id: &str) -> Result<&'a Element, Stri
 }
 
 /// The prefix the design binds `namespace` to, bound first where it binds
-/// none: the text, perhaps with its declaration added, and the prefix.
-pub(crate) fn bound(text: &str, namespace: &str, wanted: &str) -> Result<(String, String), String> {
+/// none: the text, with its declaration added where it was not, and the
+/// prefix.
+pub(crate) fn bound<'t>(
+    text: &'t str,
+    namespace: &str,
+    wanted: &str,
+) -> Result<(Cow<'t, str>, String), String> {
     let root = document::read(text)?;
     if let Some(prefix) = splice::prefix(&root, namespace) {
-        return Ok((text.to_string(), prefix));
+        return Ok((Cow::Borrowed(text), prefix));
     }
     let declaration = format!(" xmlns:{wanted}=\"{namespace}\"");
     let at = root.open_end - 1;
     Ok((
-        splice::replaced(text, (at, at), &declaration),
+        Cow::Owned(splice::replaced(text, (at, at), &declaration)),
         wanted.to_string(),
     ))
 }
@@ -175,7 +183,9 @@ fn conditioned(text: &str, flow: &str, condition: Option<&str>) -> Result<String
     };
     if let Some(condition) = condition {
         let (bound, prefix) = bound(&text, MODEL, "bpmn")?;
-        text = bound;
+        if let Cow::Owned(bound) = bound {
+            text = bound;
+        }
         let root = document::read(&text)?;
         let name = splice::qualified(&prefix, "conditionExpression");
         let snippet = format!(
@@ -195,7 +205,7 @@ fn extended(text: &str, id: &str, name: Extended, value: Option<&Value>) -> Resu
     let holder = element.child(MODEL, "extensionElements");
     let mut text = match holder.and_then(|h| h.child(XMIP, name.word())) {
         Some(old) => removed(&text, old),
-        None => text.clone(),
+        None => text.into_owned(),
     };
     let Some(value) = value else {
         return Ok(text);
@@ -205,17 +215,16 @@ fn extended(text: &str, id: &str, name: Extended, value: Option<&Value>) -> Resu
     let snippet = match name {
         Extended::Call | Extended::Debatch => {
             let setting = splice::qualified(&xmip, "setting");
-            let settings: String = value
-                .settings
-                .iter()
-                .map(|(n, v)| {
-                    format!(
-                        "<{setting} name=\"{}\" value=\"{}\"/>",
-                        escape(n),
-                        escape(v)
-                    )
-                })
-                .collect();
+            let mut settings = String::new();
+            for (n, v) in &value.settings {
+                #[expect(clippy::let_underscore_must_use, reason = "a String takes every write")]
+                let _ = write!(
+                    settings,
+                    "<{setting} name=\"{}\" value=\"{}\"/>",
+                    escape(n),
+                    escape(v)
+                );
+            }
             let (module, unit) = (escape(&value.module), escape(&value.unit));
             if settings.is_empty() {
                 format!("<{tag} module=\"{module}\" unit=\"{unit}\"/>")
@@ -235,12 +244,11 @@ fn extended(text: &str, id: &str, name: Extended, value: Option<&Value>) -> Resu
     };
     let root = document::read(&text)?;
     let element = named(&root, id)?;
-    text = match element.child(MODEL, "extensionElements") {
-        Some(holder) => appended(&text, holder, &snippet),
-        None => {
-            let holder = splice::qualified(&model, "extensionElements");
-            prepended(&text, element, &format!("<{holder}>{snippet}</{holder}>"))
-        }
+    text = if let Some(holder) = element.child(MODEL, "extensionElements") {
+        appended(&text, holder, &snippet)
+    } else {
+        let holder = splice::qualified(&model, "extensionElements");
+        prepended(&text, element, &format!("<{holder}>{snippet}</{holder}>"))
     };
     Ok(text)
 }
@@ -257,7 +265,7 @@ fn timed(text: &str, id: &str, duration: &str) -> Result<String, String> {
     {
         return Err(format!("'{id}' is no timer"));
     }
-    let mut text = text.clone();
+    let mut text = text.into_owned();
     for old in ["timeDuration", "timeDate", "timeCycle"] {
         let root = document::read(&text)?;
         let definition = named(&root, id)?.child(MODEL, "timerEventDefinition");

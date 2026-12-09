@@ -23,7 +23,7 @@
 //! `xmip:correlate correlation="…"` on a start event, a receive task or a message
 //! catch event names the Correlation the step takes its Message by:
 //! the start initializes it, a later step follows it. The owner,
-//! 2026-10-22: *Correlations should be definable, like in BizTalk*, and
+//! 2026-10-22: *Correlations should be definable, like in `BizTalk`*, and
 //! *As long as the correlation sets are cluster wide*: a set's keys are
 //! declared once, in the cluster's `[[correlations]]`, never in a
 //! design, so every Work Process following it agrees on them.
@@ -45,6 +45,7 @@ pub const XMIP: &str = "urn:xmip:process:1";
 pub const EXPRESSION: &str = "urn:xmip:expression";
 
 /// The extension of `element` named `name`, where it has one.
+#[must_use]
 pub fn extension<'a>(element: &'a Element, name: &str) -> Option<&'a Element> {
     element.child(MODEL, "extensionElements")?.child(XMIP, name)
 }
@@ -137,6 +138,7 @@ pub fn assignments(task: &Element) -> Vec<Assignment> {
 
 /// The assignments of one data output association, as [`assignments`]
 /// reads them.
+#[must_use]
 pub fn assigned(association: &Element) -> Vec<Assignment> {
     association
         .children_named(MODEL, "assignment")
@@ -176,8 +178,7 @@ pub fn computed(at: &Element, association: &Element) -> Result<Vec<(String, Stri
             }
             let to = assignment
                 .child(MODEL, "to")
-                .map(|to| to.text.trim().to_string())
-                .unwrap_or_default();
+                .map_or_default(|to| to.text.trim().to_string());
             Ok((from.text.trim().to_string(), to))
         })
         .collect()

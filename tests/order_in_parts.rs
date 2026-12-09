@@ -20,8 +20,8 @@ const THIRTY_DAYS: i128 = 30 * 24 * 3_600 * 1_000_000_000;
 fn flow() -> Compiled {
     let program = Bpmn
         .compile(ORDER_IN_PARTS, &NoResources)
-        .expect("compiles");
-    Compiled::new(program).expect("opens")
+        .expect("the design should compile");
+    Compiled::new(program).expect("the program should hold together")
 }
 
 /// A Message of the order `order`, carrying `values`.
@@ -83,7 +83,9 @@ fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() 
     let flow = flow();
     let mut instance = Instance::new();
     let order = message(1, "A-1001", &[("MessageType", "Order"), ("Lines", "3")]);
-    let acts = flow.advance(&mut instance, &order, 0).expect("starts");
+    let acts = flow
+        .advance(&mut instance, &order, 0)
+        .expect("the order should start the instance");
     assert!(acts.is_empty(), "it waits: {acts:?}");
     assert_eq!(counted(&instance), [Some("3"), Some("0"), Some("0")]);
     assert_eq!(
@@ -95,22 +97,28 @@ fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() 
         "for the next Message of its order, until its deadline"
     );
 
-    let mut turn = |event: &Event| flow.advance(&mut instance, event, 1).expect("taken");
+    let mut turn = |event: &Event| {
+        flow.advance(&mut instance, event, 1)
+            .expect("the Message should be taken")
+    };
     assert!(turn(&delivery(2, "2")).is_empty(), "two lines delivered");
     assert_eq!(
         turn(&answer(3, "refuse", "1")),
         vec![Act::Publish { message: 3 }],
         "one refused is delivered again"
     );
-    assert!(turn(&delivery(4, "2")).is_empty());
-    assert!(turn(&answer(5, "accept", "2")).is_empty());
+    assert_eq!(turn(&delivery(4, "2")), [] as [Act; 0]);
+    assert_eq!(turn(&answer(5, "accept", "2")), [] as [Act; 0]);
     assert_eq!(
         turn(&answer(6, "return", "1")),
         vec![Act::Publish { message: 6 }],
         "one returned is credited"
     );
-    assert!(turn(&message(7, "A-1001", &[("MessageType", "Note")])).is_empty());
-    assert!(turn(&delivery(8, "1")).is_empty());
+    assert_eq!(
+        turn(&message(7, "A-1001", &[("MessageType", "Note")])),
+        [] as [Act; 0]
+    );
+    assert_eq!(turn(&delivery(8, "1")), [] as [Act; 0]);
     assert_eq!(
         counted(&instance),
         [Some("3"), Some("3"), Some("1")],
@@ -123,7 +131,7 @@ fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() 
     );
     let acts = flow
         .advance(&mut instance, &answer(10, "accept", "2"), 1)
-        .expect("the last accepted");
+        .expect("the last acceptance should advance the instance");
     assert_eq!(
         acts,
         vec![Act::Publish { message: 10 }, Act::Ended(Outcome::Completed)],
@@ -138,22 +146,23 @@ fn thirty_days_after_the_order_its_deadline_raises_it_overdue() {
     let flow = flow();
     let mut instance = Instance::new();
     let order = message(1, "A-1001", &[("MessageType", "Order"), ("Lines", "3")]);
-    flow.advance(&mut instance, &order, 0).expect("starts");
+    flow.advance(&mut instance, &order, 0)
+        .expect("the order should start the instance");
     flow.advance(&mut instance, &delivery(2, "1"), 5)
-        .expect("a part");
+        .expect("a part delivery should advance the instance");
     assert_eq!(
         instance.next_due(),
         Some(THIRTY_DAYS),
         "the deadline is the order's, not each wait's"
     );
-    assert!(
+    assert_eq!(
         flow.advance(&mut instance, &Event::Due, THIRTY_DAYS - 1)
-            .expect("early")
-            .is_empty()
+            .expect("a turn before the deadline should be answered"),
+        [] as [Act; 0]
     );
     let acts = flow
         .advance(&mut instance, &Event::Due, THIRTY_DAYS)
-        .expect("due");
+        .expect("the deadline's turn should advance the instance");
     let [Act::Ended(Outcome::Failed { code, reason })] = acts.as_slice() else {
         panic!("{acts:?}");
     };
@@ -179,7 +188,7 @@ fn wrapped(body: &str) -> String {
 
 fn refused(body: &str) -> Vec<Refusal> {
     Bpmn.compile(&wrapped(body), &NoResources)
-        .expect_err("refused")
+        .expect_err("the design should be refused")
 }
 
 #[test]
@@ -201,7 +210,7 @@ fn a_task_keeps_values_or_assigns_the_messages_and_says_what_it_cannot_keep() {
             &wrapped(&task(&keeping("coalesce(Count, 0) + 1", "Count"))),
             &NoResources,
         )
-        .expect("compiles");
+        .expect("the design should compile");
     assert_eq!(program.values, ["Count"]);
 
     let both = refused(&task(&format!("{}{assigning}", keeping("1", "Count"))));

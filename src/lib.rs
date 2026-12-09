@@ -34,6 +34,7 @@ pub mod timer;
 use process::{DesignFormat, LocalResources, Program, Refusal};
 
 /// The BPMN 2.0 design format.
+#[derive(Debug)]
 pub struct Bpmn;
 
 /// The word a design names this format by.

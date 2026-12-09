@@ -110,26 +110,24 @@ impl<'d> Builder<'d> {
     pub(crate) fn resolve(&mut self) {
         let elements = self.elements();
         for place in 0..self.nodes.len() {
-            let lead = self.leads[place];
-            let step = match (lead, self.nodes[place].step.clone()) {
-                (Lead::Fixed | Lead::Ends, step) => step,
-                (Lead::Out(id) | Lead::Exit(id), step) => {
+            match self.leads[place] {
+                Lead::Fixed | Lead::Ends => {}
+                Lead::Out(id) | Lead::Exit(id) => {
                     let Some(element) = elements.get(id).copied() else {
                         continue;
                     };
                     let Some(next) = self.out(element) else {
                         continue;
                     };
-                    with_next(step, next)
+                    lead_to(&mut self.nodes[place].step, next);
                 }
-                (Lead::Branches(id), _) => self.branches(id),
-                (Lead::Fork(id), _) => {
+                Lead::Branches(id) => self.nodes[place].step = self.branches(id),
+                Lead::Fork(id) => {
                     let flows = self.outgoing.get(id).cloned().unwrap_or_default();
                     let next = flows.iter().filter_map(|flow| self.target(flow)).collect();
-                    Step::Fork { next }
+                    self.nodes[place].step = Step::Fork { next };
                 }
-            };
-            self.nodes[place].step = step;
+            }
         }
     }
 
@@ -177,17 +175,18 @@ impl<'d> Builder<'d> {
     }
 }
 
-/// `step` leading to `next`.
-fn with_next(step: Step, next: u32) -> Step {
+/// `step` led to `next`, in place; a step leading by its branches, its
+/// forks or nowhere stays as it is.
+fn lead_to(step: &mut Step, next: u32) {
     match step {
-        Step::Start { .. } => Step::Start { next },
-        Step::Call { work, .. } => Step::Call { work, next },
-        Step::Keep { values, .. } => Step::Keep { values, next },
-        Step::Publish { .. } => Step::Publish { next },
-        Step::Wait { .. } => Step::Wait { next },
-        Step::Batch { most, within, .. } => Step::Batch { most, within, next },
-        Step::Timer { due, .. } => Step::Timer { due, next },
-        Step::Join { from, .. } => Step::Join { from, next },
-        other => other,
+        Step::Start { next: to }
+        | Step::Call { next: to, .. }
+        | Step::Keep { next: to, .. }
+        | Step::Publish { next: to }
+        | Step::Wait { next: to }
+        | Step::Batch { next: to, .. }
+        | Step::Timer { next: to, .. }
+        | Step::Join { next: to, .. } => *to = next,
+        Step::Decide { .. } | Step::Fork { .. } | Step::End { .. } => {}
     }
 }
