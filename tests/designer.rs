@@ -5,23 +5,36 @@
 use xmip_core_process_bpmn::diagram::{Diagram, diagram};
 use xmip_core_process_bpmn::edit::{Edit, Extended, Value, apply};
 
+use help::edited;
+
 const ORDER_APPROVAL: &str = include_str!("design/order-approval.bpmn");
 
-fn edited(text: &str, edit: &str) -> (String, Diagram) {
-    let edit: Edit = serde_json::from_str(edit).expect("an edit");
-    let text = apply(text, &edit).unwrap_or_else(|why| panic!("{why}"));
-    let drawn = diagram(&text).unwrap_or_else(|why| panic!("{why}\n{text}"));
-    (text, drawn)
+/// What the tests share, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use super::{Diagram, Edit, apply, diagram};
+
+    pub(super) fn edited(text: &str, edit: &str) -> (String, Diagram) {
+        let edit: Edit = serde_json::from_str(edit).expect("the test's edit should read");
+        let text = apply(text, &edit).unwrap_or_else(|why| panic!("{why}"));
+        let drawn = diagram(&text).unwrap_or_else(|why| panic!("{why}\n{text}"));
+        (text, drawn)
+    }
 }
 
 #[test]
 fn the_view_draws_every_step_and_flow_where_its_di_says() {
-    let drawn = diagram(ORDER_APPROVAL).expect("reads");
+    let drawn = diagram(ORDER_APPROVAL).expect("the design should draw");
     assert_eq!(drawn.process, "OrderApproval");
-    let check = drawn.nodes.iter().find(|n| n.id == "Check").expect("Check");
+    let check = drawn
+        .nodes
+        .iter()
+        .find(|n| n.id == "Check")
+        .expect("the Check task should be drawn");
     assert_eq!((check.x, check.y, check.width), (120.0, 98.0, 100.0));
     assert_eq!(check.kind, "serviceTask");
-    let call = check.call.as_ref().expect("its call");
+    let call = check.call.as_ref().expect("the task should name its call");
     assert_eq!(
         (call.module.as_str(), call.unit.as_str()),
         ("orders", "Check")
@@ -30,7 +43,7 @@ fn the_view_draws_every_step_and_flow_where_its_di_says() {
         .nodes
         .iter()
         .find(|n| n.id == "ApprovalLate")
-        .expect("boundary");
+        .expect("the boundary event should be drawn");
     assert_eq!(
         (late.kind.as_str(), late.timer.as_deref()),
         ("timerBoundary", Some("PT1H"))
@@ -40,7 +53,7 @@ fn the_view_draws_every_step_and_flow_where_its_di_says() {
         .flows
         .iter()
         .find(|f| f.id == "ToApproval")
-        .expect("flow");
+        .expect("the flow should be drawn");
     assert_eq!(approval.condition.as_deref(), Some("Amount > 1000"));
     assert_eq!(approval.waypoints.len(), 3);
     assert!(drawn.flows.iter().any(|f| f.id == "ToApprove" && f.default));
@@ -58,7 +71,7 @@ fn a_step_added_connected_moved_and_removed_leaves_the_rest_as_written() {
         .nodes
         .iter()
         .find(|n| n.id == "serviceTask_1")
-        .expect("added");
+        .expect("the added task should be drawn");
     assert_eq!((added.x, added.y), (900.0, 98.0));
     let (text, drawn) = edited(
         &text,
@@ -68,7 +81,7 @@ fn a_step_added_connected_moved_and_removed_leaves_the_rest_as_written() {
         .flows
         .iter()
         .find(|f| f.target == "serviceTask_1")
-        .expect("flow");
+        .expect("the flow should be drawn");
     assert_eq!(flow.waypoints, vec![(806.0, 138.0), (900.0, 138.0)]);
     let (text, drawn) = edited(
         &text,
@@ -78,7 +91,7 @@ fn a_step_added_connected_moved_and_removed_leaves_the_rest_as_written() {
         .flows
         .iter()
         .find(|f| f.target == "serviceTask_1")
-        .expect("flow");
+        .expect("the flow should be drawn");
     assert_eq!(flow.waypoints, vec![(806.0, 138.0), (950.0, 240.0)]);
     let (text, drawn) = edited(&text, r#"{"edit":"remove","id":"serviceTask_1"}"#);
     assert!(drawn.nodes.iter().all(|n| n.id != "serviceTask_1"));
@@ -100,7 +113,7 @@ fn a_name_a_condition_a_default_and_a_timer_are_set_in_place() {
             .nodes
             .iter()
             .find(|n| n.id == "Check")
-            .expect("Check")
+            .expect("the Check task should be drawn")
             .name,
         "Vet"
     );
@@ -112,7 +125,7 @@ fn a_name_a_condition_a_default_and_a_timer_are_set_in_place() {
         .flows
         .iter()
         .find(|f| f.id == "ToApproval")
-        .expect("flow");
+        .expect("the flow should be drawn");
     assert_eq!(
         flow.condition.as_deref(),
         Some("Amount > 5000 and Region = 'EU'")
@@ -127,7 +140,7 @@ fn a_name_a_condition_a_default_and_a_timer_are_set_in_place() {
         .nodes
         .iter()
         .find(|n| n.id == "ApprovalLate")
-        .expect("boundary");
+        .expect("the boundary event should be drawn");
     assert_eq!(late.timer.as_deref(), Some("P1D"));
 }
 
@@ -143,14 +156,18 @@ fn an_extension_is_set_replaced_and_removed() {
         within: Some("PT5M".into()),
         ..value()
     };
-    let text = apply(ORDER_APPROVAL, &edit(Extended::Batch, Some(batch))).expect("set");
-    let drawn = diagram(&text).expect("reads");
+    let text = apply(ORDER_APPROVAL, &edit(Extended::Batch, Some(batch)))
+        .expect("the batch should be set");
+    let drawn = diagram(&text).expect("the design should draw");
     let approval = drawn
         .nodes
         .iter()
         .find(|n| n.id == "Approval")
-        .expect("Approval");
-    let batched = approval.batch.as_ref().expect("batch");
+        .expect("the Approval wait should be drawn");
+    let batched = approval
+        .batch
+        .as_ref()
+        .expect("the wait should hold its batch");
     assert_eq!(
         (batched.most.as_str(), batched.within.as_deref()),
         ("10", Some("PT5M"))
@@ -164,14 +181,15 @@ fn an_extension_is_set_replaced_and_removed() {
         correlation: "Payment".into(),
         ..value()
     };
-    let text = apply(&text, &edit(Extended::Correlate, Some(set))).expect("replaced");
-    let text = apply(&text, &edit(Extended::Batch, None)).expect("removed");
-    let drawn = diagram(&text).expect("reads");
+    let text = apply(&text, &edit(Extended::Correlate, Some(set)))
+        .expect("the correlation should be replaced");
+    let text = apply(&text, &edit(Extended::Batch, None)).expect("the batch should be removed");
+    let drawn = diagram(&text).expect("the design should draw");
     let approval = drawn
         .nodes
         .iter()
         .find(|n| n.id == "Approval")
-        .expect("Approval");
+        .expect("the Approval wait should be drawn");
     assert_eq!(
         (approval.batch.as_ref(), approval.correlation.as_deref()),
         (None, Some("Payment"))
@@ -190,14 +208,17 @@ fn an_extension_is_set_replaced_and_removed() {
             value: Some(call),
         },
     )
-    .expect("set on a task with none");
-    let drawn = diagram(&text).expect("reads");
+    .expect("the call should be set on a task with none");
+    let drawn = diagram(&text).expect("the design should draw");
     let approve = drawn
         .nodes
         .iter()
         .find(|n| n.id == "Approve")
-        .expect("Approve");
-    let call = approve.call.as_ref().expect("its call");
+        .expect("the Approve task should be drawn");
+    let call = approve
+        .call
+        .as_ref()
+        .expect("the task should name its call");
     assert_eq!(
         call.settings,
         vec![("currency".to_string(), "EUR".to_string())]

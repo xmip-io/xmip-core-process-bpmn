@@ -34,10 +34,23 @@ pub mod timer;
 use process::{DesignFormat, LocalResources, Program, Refusal};
 
 /// The BPMN 2.0 design format.
+#[derive(Debug)]
 pub struct Bpmn;
 
 /// The word a design names this format by.
 pub const FORMAT: &str = "bpmn";
+
+xcore::declare_error!(
+    /// Why an edit of a design is refused, in words.
+    BpmnError
+);
+
+/// A design that does not read ([`document::read`]), refused as it says.
+impl From<String> for BpmnError {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
 
 impl DesignFormat for Bpmn {
     fn format(&self) -> &'static str {

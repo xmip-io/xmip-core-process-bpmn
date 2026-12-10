@@ -306,15 +306,14 @@ fn flow(element: &Element, id: &str, plane: Option<&Element>, container: &Elemen
         default: gateway_default == Some(id),
         waypoints: plane
             .and_then(|plane| di_of(plane, "BPMNEdge", id))
-            .map(|edge| {
+            .map_or_default(|edge| {
                 edge.children_named(DI, "waypoint")
                     .filter_map(|point| {
                         let x = point.attribute("x")?.parse().ok()?;
                         Some((x, point.attribute("y")?.parse().ok()?))
                     })
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
     }
 }
 

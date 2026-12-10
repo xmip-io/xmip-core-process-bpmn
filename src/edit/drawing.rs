@@ -3,7 +3,10 @@
 //! connected by a flow and its edge, and a step taken out with its flows,
 //! the boundary events on it and every DI element drawing them.
 
+use std::borrow::Cow;
+
 use super::{bound, container, holder_of, named};
+use crate::BpmnError;
 use crate::diagram::{di_of, size};
 use crate::document::{self, Element};
 use crate::schema::{BPMN_DI, DC, DI, MODEL};
@@ -16,7 +19,7 @@ pub(super) fn add(
     at: (f64, f64),
     within: Option<&str>,
     attached: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, BpmnError> {
     let (text, model) = bound(text, MODEL, "bpmn")?;
     let text = with_process(&text, &model, within)?;
     let root = document::read(&text)?;
@@ -28,9 +31,8 @@ pub(super) fn add(
     let element = |name: &str, inner: &str| {
         let name = qualified(&model, name);
         let opened = format!("<{name} id=\"{id}\"");
-        let attached = attached
-            .map(|a| format!(" attachedToRef=\"{}\"", codec::xml::escape(a)))
-            .unwrap_or_default();
+        let attached =
+            attached.map_or_default(|a| format!(" attachedToRef=\"{}\"", codec::xml::escape(a)));
         if inner.is_empty() {
             format!("{opened}{attached}/>")
         } else {
@@ -66,14 +68,14 @@ pub(super) fn add(
             &definition("messageEventDefinition", ""),
         ),
         "errorBoundary" | "timerBoundary" if attached.is_none() => {
-            return Err("a boundary event is added on an activity".to_string());
+            return Err(BpmnError::new("a boundary event is added on an activity"));
         }
         "errorBoundary" => element("boundaryEvent", &definition("errorEventDefinition", "")),
         "timerBoundary" => element(
             "boundaryEvent",
             &definition("timerEventDefinition", &duration),
         ),
-        other => return Err(format!("the designer adds no '{other}'")),
+        other => return Err(BpmnError::new(format!("the designer adds no '{other}'"))),
     };
     let text = appended(&text, holder, &snippet);
     shaped(&text, &id, kind, at)
@@ -81,34 +83,35 @@ pub(super) fn add(
 
 /// The executable process, added where the design has none and the step
 /// is not added in a subprocess.
-fn with_process(text: &str, model: &str, within: Option<&str>) -> Result<String, String> {
+fn with_process<'t>(
+    text: &'t str,
+    model: &str,
+    within: Option<&str>,
+) -> Result<Cow<'t, str>, BpmnError> {
     let root = document::read(text)?;
     if within.is_some() || container(&root, None).is_ok() {
-        return Ok(text.to_string());
+        return Ok(Cow::Borrowed(text));
     }
     let process = qualified(model, "process");
     let snippet = format!("<{process} id=\"Process_1\" isExecutable=\"true\"/>");
-    match root.child(BPMN_DI, "BPMNDiagram") {
+    let placed = match root.child(BPMN_DI, "BPMNDiagram") {
         Some(diagram) => {
             let indent = splice::indent_of(text, diagram.start);
             let placed = format!("{snippet}\n{indent}");
-            Ok(splice::replaced(
-                text,
-                (diagram.start, diagram.start),
-                &placed,
-            ))
+            splice::replaced(text, (diagram.start, diagram.start), &placed)
         }
-        None => Ok(appended(text, &root, &snippet)),
-    }
+        None => appended(text, &root, &snippet),
+    };
+    Ok(Cow::Owned(placed))
 }
 
 /// The plane every shape is drawn on, added where the design has none.
-fn with_plane(text: &str) -> Result<(String, String, String), String> {
+fn with_plane(text: &str) -> Result<(String, String, String), BpmnError> {
     let (text, di) = bound(text, BPMN_DI, "bpmndi")?;
     let (text, dc) = bound(&text, DC, "dc")?;
     let root = document::read(&text)?;
     if plane(&root).is_some() {
-        return Ok((text, di, dc));
+        return Ok((text.into_owned(), di, dc));
     }
     let process = container(&root, None)?.label().to_string();
     let (diagram, plane) = (qualified(&di, "BPMNDiagram"), qualified(&di, "BPMNPlane"));
@@ -125,10 +128,15 @@ fn plane(root: &Element) -> Option<&Element> {
 }
 
 /// The shape of `id`, of `kind`, drawn at `at`.
-fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, String> {
+/// A design that draws on no plane, refused.
+fn no_plane() -> BpmnError {
+    BpmnError::new("the design has no BPMN plane")
+}
+
+fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, BpmnError> {
     let (text, di, dc) = with_plane(text)?;
     let root = document::read(&text)?;
-    let plane = plane(&root).ok_or("the design has no BPMN plane")?;
+    let plane = plane(&root).ok_or_else(no_plane)?;
     let (width, height) = size(kind);
     let expanded = if kind == "subProcess" {
         " isExpanded=\"true\""
@@ -144,40 +152,38 @@ fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String
 }
 
 /// The shape of `id` moved to `at`, and every flow touching it routed again.
-pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, String> {
+pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, BpmnError> {
     let (mut text, _, _) = with_plane(text)?;
     let root = document::read(&text)?;
-    let element = named(&root, id)?;
-    let kind = element.name.clone();
+    let kind = named(&root, id)?.name.as_str();
     let bounds = plane(&root)
         .and_then(|plane| di_of(plane, "BPMNShape", id))
-        .and_then(|shape| shape.child(DC, "Bounds"))
-        .cloned();
+        .and_then(|shape| shape.child(DC, "Bounds"));
     text = match bounds {
         Some(bounds) => {
-            let text = attributed(&text, &bounds, "y", Some(&at.1.to_string()));
+            let text = attributed(&text, bounds, "y", Some(&at.1.to_string()));
             let root = document::read(&text)?;
             let bounds = plane(&root)
                 .and_then(|plane| di_of(plane, "BPMNShape", id))
                 .and_then(|shape| shape.child(DC, "Bounds"))
-                .ok_or("the shape went missing")?;
+                .ok_or_else(|| BpmnError::new("the shape went missing"))?;
             attributed(&text, bounds, "x", Some(&at.0.to_string()))
         }
-        None => shaped(&text, id, &kind, at)?,
+        None => shaped(&text, id, kind, at)?,
     };
     for flow in touching(&document::read(&text)?, id) {
-        text = routed(&text, &flow)?;
+        text = routed(&text, flow)?;
     }
     Ok(text)
 }
 
 /// Every sequence flow from or to `id`.
-fn touching(root: &Element, id: &str) -> Vec<String> {
+fn touching<'r>(root: &'r Element, id: &str) -> Vec<&'r str> {
     every(root)
         .into_iter()
         .filter(|e| e.is(MODEL, "sequenceFlow"))
         .filter(|e| e.attribute("sourceRef") == Some(id) || e.attribute("targetRef") == Some(id))
-        .filter_map(|e| e.attribute("id").map(str::to_string))
+        .filter_map(|e| e.attribute("id"))
         .collect()
 }
 
@@ -192,10 +198,12 @@ fn bounds_of(root: &Element, id: &str) -> Option<(f64, f64, f64, f64)> {
 
 /// The edge of `flow` drawn again, straight from its source's right side
 /// to its target's left.
-fn routed(text: &str, flow: &str) -> Result<String, String> {
+fn routed(text: &str, flow: &str) -> Result<String, BpmnError> {
     let (mut text, di, _) = with_plane(text)?;
     let (text_di, waypoint_prefix) = bound(&text, DI, "di")?;
-    text = text_di;
+    if let Cow::Owned(text_di) = text_di {
+        text = text_di;
+    }
     loop {
         let root = document::read(&text)?;
         let old = plane(&root)
@@ -226,20 +234,18 @@ fn routed(text: &str, flow: &str) -> Result<String, String> {
         sy + sh / 2.0,
         ty + th / 2.0
     );
-    let plane = plane(&root).ok_or("the design has no BPMN plane")?;
-    Ok(match di_of(plane, "BPMNEdge", flow) {
-        Some(edge) => appended(&text, edge, &points),
-        None => {
-            let edge = qualified(&di, "BPMNEdge");
-            let snippet =
-                format!("<{edge} id=\"{flow}_di\" bpmnElement=\"{flow}\">{points}</{edge}>");
-            appended(&text, plane, &snippet)
-        }
+    let plane = plane(&root).ok_or_else(no_plane)?;
+    Ok(if let Some(edge) = di_of(plane, "BPMNEdge", flow) {
+        appended(&text, edge, &points)
+    } else {
+        let edge = qualified(&di, "BPMNEdge");
+        let snippet = format!("<{edge} id=\"{flow}_di\" bpmnElement=\"{flow}\">{points}</{edge}>");
+        appended(&text, plane, &snippet)
     })
 }
 
 /// `source` connected to `target` by a new sequence flow.
-pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, String> {
+pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, BpmnError> {
     let (text, model) = bound(text, MODEL, "bpmn")?;
     let root = document::read(&text)?;
     named(&root, target)?;
@@ -259,35 +265,34 @@ pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, 
 /// `id` taken out with its flows, the boundary events on it and every DI
 /// element drawing any of them; a gateway whose default was one of its
 /// flows has none.
-pub(super) fn remove(text: &str, id: &str) -> Result<String, String> {
+pub(super) fn remove(text: &str, id: &str) -> Result<String, BpmnError> {
     let root = document::read(text)?;
     named(&root, id)?;
-    let mut gone = vec![id.to_string()];
+    let mut gone = vec![id];
     for element in every(&root) {
         let on_it = element.attribute("attachedToRef") == Some(id);
         if on_it && let Some(boundary) = element.attribute("id") {
-            gone.push(boundary.to_string());
+            gone.push(boundary);
         }
     }
-    for removed_id in gone.clone() {
-        gone.extend(touching(&root, &removed_id));
-    }
+    let flows: Vec<&str> = gone.iter().flat_map(|step| touching(&root, step)).collect();
+    gone.extend(flows);
     let mut text = text.to_string();
-    for removed_id in &gone {
+    for &removed_id in &gone {
         loop {
             let root = document::read(&text)?;
             let found = every(&root).into_iter().find(|e| {
-                e.attribute("id") == Some(removed_id.as_str())
-                    || e.attribute("bpmnElement") == Some(removed_id.as_str())
-                    || (e.attribute("default") == Some(removed_id.as_str()))
+                e.attribute("id") == Some(removed_id)
+                    || e.attribute("bpmnElement") == Some(removed_id)
+                    || (e.attribute("default") == Some(removed_id))
             });
-            let Some(found) = found.cloned() else {
+            let Some(found) = found else {
                 break;
             };
-            text = if found.attribute("default") == Some(removed_id.as_str()) {
-                attributed(&text, &found, "default", None)
+            text = if found.attribute("default") == Some(removed_id) {
+                attributed(&text, found, "default", None)
             } else {
-                removed(&text, &found)
+                removed(&text, found)
             };
         }
     }

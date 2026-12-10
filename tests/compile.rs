@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use process::program::{Due, Ending, Step, Work};
 use process::{Act, Arrival, Compiled, DesignFormat, Event, Flow, Instance, LocalResources};
-use process::{NoResources, Outcome, Refusal};
+use process::{NoResources, Outcome, ProcessError, Refusal};
 use xmip_core_process_bpmn::Bpmn;
 
 const ORDER_APPROVAL: &str = include_str!("design/order-approval.bpmn");
@@ -18,18 +18,28 @@ struct Beside {
 }
 
 impl LocalResources for Beside {
-    fn read(&self, location: &str) -> Result<String, String> {
+    fn read(&self, location: &str) -> Result<String, ProcessError> {
         self.asked.borrow_mut().push(location.to_string());
         self.files
             .iter()
             .find(|(name, _)| *name == location)
             .map(|(_, text)| (*text).to_string())
-            .ok_or_else(|| "it is not beside the design".to_string())
+            .ok_or_else(|| ProcessError::new("it is not beside the design"))
     }
 }
 
-fn refusals(design: &str) -> Vec<Refusal> {
-    Bpmn.compile(design, &NoResources).expect_err("refused")
+use help::refusals;
+
+/// What the tests share, under the tests' rules: a helper's panic is the
+/// failure of the test that called it.
+#[cfg(test)]
+mod help {
+    use super::{Bpmn, DesignFormat, NoResources, Refusal};
+
+    pub(super) fn refusals(design: &str) -> Vec<Refusal> {
+        Bpmn.compile(design, &NoResources)
+            .expect_err("the design should be refused")
+    }
 }
 
 fn wrapped(body: &str) -> String {
@@ -45,7 +55,7 @@ fn wrapped(body: &str) -> String {
 fn the_order_approval_design_compiles_to_its_steps() {
     let program = Bpmn
         .compile(ORDER_APPROVAL, &NoResources)
-        .expect("compiles");
+        .expect("the design should compile");
     assert_eq!(program.name, "OrderApproval");
     assert_eq!(program.sets, ["Order"]);
     let step = |id: &str| {
@@ -92,7 +102,7 @@ fn the_order_approval_design_compiles_to_its_steps() {
         .scopes
         .iter()
         .find(|scope| scope.id == "Approval")
-        .expect("scope");
+        .expect("the Approval wait should have its scope");
     assert_eq!(
         late.timeout.map(|t| t.due),
         Some(Due::After {
@@ -103,7 +113,7 @@ fn the_order_approval_design_compiles_to_its_steps() {
         .scopes
         .iter()
         .find(|scope| scope.id == "Check")
-        .expect("scope");
+        .expect("the Check call should have its scope");
     assert_eq!(declined.catches[0].code.as_deref(), Some("declined"));
 }
 
@@ -111,9 +121,9 @@ fn the_order_approval_design_compiles_to_its_steps() {
 fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
     let flow = Compiled::new(
         Bpmn.compile(ORDER_APPROVAL, &NoResources)
-            .expect("compiles"),
+            .expect("the design should compile"),
     )
-    .expect("opens");
+    .expect("the program should hold together");
     let start = |amount: &str| {
         Event::Arrived(Arrival {
             message: 1,
@@ -122,7 +132,9 @@ fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
         })
     };
     let mut small = Instance::new();
-    let acts = flow.advance(&mut small, &start("10"), 0).expect("starts");
+    let acts = flow
+        .advance(&mut small, &start("10"), 0)
+        .expect("the arrival should start the instance");
     let [Act::Work { node, .. }] = acts.as_slice() else {
         panic!("{acts:?}");
     };
@@ -134,7 +146,9 @@ fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
             keys: Vec::new(),
         }],
     };
-    let acts = flow.advance(&mut small, &checked, 0).expect("checked");
+    let acts = flow
+        .advance(&mut small, &checked, 0)
+        .expect("the check's answer should advance the instance");
     assert_matches!(
         acts[0],
         Act::Work {
@@ -145,13 +159,15 @@ fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
     );
     let mut declined = Instance::new();
     flow.advance(&mut declined, &start("10"), 0)
-        .expect("starts");
+        .expect("the arrival should start the instance");
     let threw = Event::Threw {
         node: *node,
         code: "declined".into(),
         reason: "out of stock".into(),
     };
-    let acts = flow.advance(&mut declined, &threw, 0).expect("caught");
+    let acts = flow
+        .advance(&mut declined, &threw, 0)
+        .expect("the declined error should be caught");
     assert_eq!(
         acts,
         vec![Act::Publish { message: 1 }, Act::Ended(Outcome::Completed)]
@@ -169,7 +185,9 @@ fn a_remote_import_is_refused_in_words_and_nothing_is_asked_for_it() {
         files: Vec::new(),
         asked: RefCell::new(Vec::new()),
     };
-    let refused = Bpmn.compile(&design, &beside).expect_err("refused");
+    let refused = Bpmn
+        .compile(&design, &beside)
+        .expect_err("the design should be refused");
     assert!(
         refused
             .iter()
@@ -205,19 +223,19 @@ fn a_schema_location_resolves_to_the_shipped_schema_or_beside_the_design() {
         asked: RefCell::new(Vec::new()),
     };
     Bpmn.compile(&shipped, &beside)
-        .expect("the shipped schema answers it");
+        .expect("the shipped schema should answer the location");
     assert!(
         beside.asked.borrow().is_empty(),
         "a shipped schema's location is never read"
     );
     Bpmn.compile(&located("urn:example:orders orders.xsd"), &beside)
-        .expect("beside it");
+        .expect("the schema beside the design should answer the location");
     let refused = Bpmn
         .compile(
             &located("urn:example:orders http://partner-x.example/orders.xsd"),
             &beside,
         )
-        .expect_err("refused");
+        .expect_err("the design should be refused");
     assert!(refused[0].why.contains("on a network"), "{refused:?}");
     assert_eq!(beside.asked.borrow().as_slice(), ["orders.xsd"]);
 }
@@ -303,15 +321,20 @@ fn a_parallel_split_and_join_and_a_subprocess_compile_and_run() {
          <bpmn:sequenceFlow id=\"F5\" sourceRef=\"Sub\" targetRef=\"Join\"/>\
          <bpmn:sequenceFlow id=\"F6\" sourceRef=\"Join\" targetRef=\"E\"/>",
     );
-    let flow =
-        Compiled::new(Bpmn.compile(&design, &NoResources).expect("compiles")).expect("opens");
+    let flow = Compiled::new(
+        Bpmn.compile(&design, &NoResources)
+            .expect("the design should compile"),
+    )
+    .expect("the program should hold together");
     let mut instance = Instance::new();
     let start = Event::Arrived(Arrival {
         message: 1,
         values: Vec::new(),
         keys: Vec::new(),
     });
-    let acts = flow.advance(&mut instance, &start, 0).expect("starts");
+    let acts = flow
+        .advance(&mut instance, &start, 0)
+        .expect("the arrival should start the instance");
     assert_eq!(
         acts,
         vec![Act::Publish { message: 1 }],
@@ -319,7 +342,7 @@ fn a_parallel_split_and_join_and_a_subprocess_compile_and_run() {
     );
     let acts = flow
         .advance(&mut instance, &Event::Due, 1_000_000_000)
-        .expect("due");
+        .expect("the timer's turn should advance the instance");
     assert_eq!(
         acts,
         vec![Act::Ended(Outcome::Completed)],

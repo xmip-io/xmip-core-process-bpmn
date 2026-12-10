@@ -51,7 +51,9 @@ mod tests {
         for (_, file, text) in SHIPPED {
             for (at, _) in text.match_indices("schemaLocation=\"") {
                 let rest = &text[at + "schemaLocation=\"".len()..];
-                let location = &rest[..rest.find('"').expect("closed")];
+                let location = &rest[..rest
+                    .find('"')
+                    .expect("the shipped location should be closed")];
                 assert!(
                     SHIPPED.iter().any(|(_, sibling, _)| *sibling == location),
                     "{file} names {location}, which Xmip does not ship"
