@@ -34,6 +34,19 @@ fn the_view_draws_every_step_and_flow_where_its_di_says() {
         .expect("the Check task should be drawn");
     assert_eq!((check.x, check.y, check.width), (120.0, 98.0, 100.0));
     assert_eq!(check.kind, "serviceTask");
+    let wire = serde_json::to_value(&drawn).expect("the designer response should serialize");
+    let steps = wire["nodes"].as_array().expect("diagram nodes");
+    let style =
+        |id: &str| &steps.iter().find(|node| node["id"] == id).expect("step")["presentation"];
+    assert_eq!(style("Check")["glyph"], "⚙");
+    assert_eq!(style("Check")["properties"], serde_json::json!(["call"]));
+    assert_eq!(style("ApprovalLate")["figure"], "boundary");
+    assert_eq!(
+        style("ApprovalLate")["properties"],
+        serde_json::json!(["duration"])
+    );
+    assert!(drawn.boundaries.contains(&"timerBoundary"));
+    assert!(!drawn.boundaries.contains(&"timerCatch"));
     let call = check.call.as_ref().expect("the task should name its call");
     assert_eq!(
         (call.module.as_str(), call.unit.as_str()),

@@ -13,24 +13,8 @@ use crate::document::{self, Element};
 use crate::extension::{self, XMIP};
 use crate::schema::{BPMN_DI, DC, DI, MODEL};
 
-/// The kinds the designer adds, by their element names, in palette order,
-/// each with what a person calls it.
-pub const KINDS: [(&str, &str); 14] = [
-    ("startEvent", "Start"),
-    ("endEvent", "End"),
-    ("task", "Task"),
-    ("serviceTask", "Call a unit"),
-    ("sendTask", "Publish"),
-    ("receiveTask", "Wait for a Message"),
-    ("timerCatch", "Wait for a time"),
-    ("messageCatch", "Wait for a Message event"),
-    ("intermediateThrowEvent", "Throw"),
-    ("exclusiveGateway", "Decide"),
-    ("parallelGateway", "Split or join"),
-    ("subProcess", "Subprocess"),
-    ("errorBoundary", "Catch an error"),
-    ("timerBoundary", "Time out"),
-];
+mod presentation;
+pub use presentation::{Figure, KINDS, Presentation, Property};
 
 /// The design as drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -43,6 +27,8 @@ pub struct Diagram {
     pub problems: Vec<Problem>,
     /// The kinds the palette offers: element name and words.
     pub kinds: Vec<(String, String)>,
+    /// Palette entries placed on another activity.
+    pub boundaries: Vec<&'static str>,
     pub width: f64,
     pub height: f64,
 }
@@ -55,6 +41,7 @@ pub struct Shape {
     /// is `timerCatch` or `messageCatch`, a boundary's `errorBoundary` or
     /// `timerBoundary`.
     pub kind: String,
+    pub presentation: Presentation,
     pub name: String,
     pub x: f64,
     pub y: f64,
@@ -123,6 +110,11 @@ pub fn diagram(text: &str) -> Result<Diagram, String> {
         .find(|process| process.attribute("isExecutable") == Some("true"))
         .or_else(|| root.child(MODEL, "process"));
     let mut drawn = Diagram {
+        boundaries: KINDS
+            .iter()
+            .map(|&(kind, _)| kind)
+            .filter(|kind| Presentation::of(kind).figure == Figure::Boundary)
+            .collect(),
         kinds: KINDS
             .iter()
             .map(|(kind, words)| ((*kind).to_string(), (*words).to_string()))
@@ -213,7 +205,8 @@ fn shape(
         ("boundaryEvent", _) => "errorBoundary",
         (name, _) => name,
     };
-    let (default_width, default_height) = size(kind);
+    let presentation = Presentation::of(kind);
+    let (default_width, default_height) = presentation.size();
     let bounds = plane
         .and_then(|plane| di_of(plane, "BPMNShape", id))
         .and_then(|shape| shape.child(DC, "Bounds"));
@@ -227,6 +220,7 @@ fn shape(
     Shape {
         id: id.to_string(),
         kind: kind.to_string(),
+        presentation,
         name: element.attribute("name").unwrap_or_default().to_string(),
         x: number("x", 40.0 + column * 140.0),
         y: number("y", 80.0),
@@ -254,15 +248,7 @@ fn shape(
 /// The size a kind is drawn at where its design gives none.
 #[must_use]
 pub fn size(kind: &str) -> (f64, f64) {
-    if kind.ends_with("Gateway") {
-        (50.0, 50.0)
-    } else if kind.ends_with("Event") || kind.ends_with("Catch") || kind.ends_with("Boundary") {
-        (36.0, 36.0)
-    } else if kind == "subProcess" {
-        (350.0, 200.0)
-    } else {
-        (100.0, 80.0)
-    }
+    Presentation::of(kind).size()
 }
 
 fn timer_text(definition: &Element) -> Option<String> {
