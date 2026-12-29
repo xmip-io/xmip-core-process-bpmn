@@ -146,7 +146,7 @@ pub fn assigned(association: &Element) -> Vec<Assignment> {
             let from = assignment.child(MODEL, "from")?.text.trim().to_string();
             let to = assignment.child(MODEL, "to")?.text.trim().to_string();
             Some(Assignment {
-                target_key: to,
+                target_key: to.into(),
                 value: source(&from),
             })
         })
@@ -188,7 +188,7 @@ pub fn computed(at: &Element, association: &Element) -> Result<Vec<(String, Stri
 /// spells one, else the context name it reads.
 fn source(from: &str) -> AssignmentValue {
     if let Some(text) = from.strip_circumfix('\'', '\'') {
-        return AssignmentValue::Literal(ScalarValue::Text(text.replace("''", "'")));
+        return AssignmentValue::Literal(ScalarValue::Text(text.replace("''", "'").into()));
     }
     match literal(from) {
         Value::Integer(number) => AssignmentValue::Literal(ScalarValue::Integer(number)),
