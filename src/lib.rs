@@ -17,7 +17,8 @@
 //! compiles its one executable process to the Work Process program
 //! ([`compile`]): what it does not compile is refused in words
 //! ([`refused`]), and what Xmip adds is in BPMN's extension elements
-//! ([`extension`]). Nothing here opens a connection.
+//! ([`extension`]). [`diagram`] draws a design and [`edit`] edits it, a view
+//! and an edit JSON as they cross the C ABI. Nothing here opens a connection.
 
 pub mod compile;
 pub mod diagram;
@@ -34,7 +35,7 @@ pub mod timer;
 use process::{DesignFormat, LocalResources, Program, Refusal};
 
 /// The BPMN 2.0 design format.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Bpmn;
 
 /// The word a design names this format by.
@@ -55,6 +56,25 @@ impl From<String> for BpmnError {
 impl DesignFormat for Bpmn {
     fn format(&self) -> &'static str {
         FORMAT
+    }
+
+    fn provider(&self) -> &'static str {
+        "core"
+    }
+
+    fn version(&self) -> (u32, u32, u32) {
+        (0, 1, 0)
+    }
+
+    fn view(&self, design: &str) -> Result<String, String> {
+        let drawn = diagram::diagram(design)?;
+        serde_json::to_string(&drawn).map_err(|cause| cause.to_string())
+    }
+
+    fn edit(&self, design: &str, edit: &str) -> Result<String, String> {
+        let edit: edit::Edit =
+            serde_json::from_str(edit).map_err(|cause| format!("not a design edit: {cause}"))?;
+        edit::apply(design, &edit)
     }
 
     fn compile(&self, design: &str, local: &dyn LocalResources) -> Result<Program, Vec<Refusal>> {

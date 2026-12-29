@@ -59,7 +59,9 @@ element lies (ADR-0066, amendment 2026-11-13). It holds no network code.
 
 `diagram` reads the design as the VS Code designer draws it and `edit` makes
 its edits as text splices, so a design's foreign extensions and comments are
-kept as written. Its tests (`tests/`) compile the fixture designs, run them,
+kept as written. What a design's diagram does not place, `diagram/arrange.rs`
+arranges, and the first edit of the drawing writes it (ADR-0066, amendment
+2026-12-29). Its tests (`tests/`) compile the fixture designs, run them,
 and refuse each element and every remote reference: `order-in-parts.bpmn`,
 an order delivered in parts, keeps what was ordered, delivered and accepted,
 takes the client's accept, refuse and return, loops back to its wait until

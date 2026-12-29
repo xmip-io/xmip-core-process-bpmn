@@ -105,7 +105,13 @@ fn a_step_added_connected_moved_and_removed_leaves_the_rest_as_written() {
         .iter()
         .find(|f| f.target == "serviceTask_1")
         .expect("the flow should be drawn");
-    assert_eq!(flow.waypoints, vec![(806.0, 138.0), (950.0, 240.0)]);
+    let across = [
+        (806.0, 138.0),
+        (878.0, 138.0),
+        (878.0, 240.0),
+        (950.0, 240.0),
+    ];
+    assert_eq!(flow.waypoints, across);
     let (text, drawn) = edited(&text, r#"{"edit":"remove","id":"serviceTask_1"}"#);
     assert!(drawn.nodes.iter().all(|n| n.id != "serviceTask_1"));
     assert!(drawn.flows.iter().all(|f| f.target != "serviceTask_1"));
@@ -289,5 +295,23 @@ fn value() -> Value {
         most: String::new(),
         within: None,
         correlation: String::new(),
+    }
+}
+
+#[test]
+fn a_design_begun_in_an_empty_file_takes_a_step_and_one_that_is_there_is_kept() {
+    for (name, id) in [
+        ("Order Approval", "OrderApproval"),
+        ("2 \"<&>\" ]]>\n", "Process2"),
+        ("", "Process"),
+    ] {
+        let begin = serde_json::json!({ "edit": "begin", "process": name });
+        let (text, drawn) = edited("\u{feff} \n", &begin.to_string());
+        assert_eq!(drawn.process, id, "{text}");
+        let start = r#"{"edit":"add","kind":"startEvent","x":60,"y":60}"#;
+        let (text, drawn) = edited(&text, start);
+        assert_eq!(drawn.nodes.len(), 1, "{text}");
+        let again: Edit = serde_json::from_value(begin).expect("an edit");
+        assert!(apply(&text, &again).is_err(), "nothing drawn is lost");
     }
 }

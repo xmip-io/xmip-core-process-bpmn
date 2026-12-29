@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use super::{bound, container, holder_of, named};
 use crate::BpmnError;
-use crate::diagram::{di_of, size};
+use crate::diagram::{arranged, di_of, size};
 use crate::document::{self, Element};
 use crate::schema::{BPMN_DI, DC, DI, MODEL};
 use crate::splice::{self, appended, attributed, every, qualified, removed, unused_id};
@@ -20,7 +20,8 @@ pub(super) fn add(
     within: Option<&str>,
     attached: Option<&str>,
 ) -> Result<String, BpmnError> {
-    let (text, model) = bound(text, MODEL, "bpmn")?;
+    let text = laid(text)?;
+    let (text, model) = bound(&text, MODEL, "bpmn")?;
     let text = with_process(&text, &model, within)?;
     let root = document::read(&text)?;
     let holder = match attached {
@@ -127,33 +128,81 @@ fn plane(root: &Element) -> Option<&Element> {
         .find_map(|diagram| diagram.child(BPMN_DI, "BPMNPlane"))
 }
 
-/// The shape of `id`, of `kind`, drawn at `at`.
-/// A design that draws on no plane, refused.
-fn no_plane() -> BpmnError {
-    BpmnError::new("the design has no BPMN plane")
-}
-
-fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, BpmnError> {
+/// `text` with the steps and flows its BPMN DI does not place written where
+/// they are drawn. Made before an edit that changes the drawing, so that
+/// what the edit does not name stays where the developer sees it.
+fn laid(text: &str) -> Result<Cow<'_, str>, BpmnError> {
+    let (drawn, open) = arranged(&document::read(text)?)?;
+    if open.nodes.is_empty() {
+        return Ok(Cow::Borrowed(text));
+    }
     let (text, di, dc) = with_plane(text)?;
+    let (text, line) = bound(&text, DI, "di")?;
     let root = document::read(&text)?;
     let plane = plane(&root).ok_or_else(no_plane)?;
-    let (width, height) = size(kind);
+    let nodes = open.nodes.iter().filter_map(|&at| drawn.nodes.get(at));
+    let shapes = nodes.map(|node| {
+        let at = (node.x, node.y, node.width, node.height);
+        shape_of(&di, &dc, &node.id, &node.kind, at)
+    });
+    let flows = open.flows.iter().filter_map(|&at| drawn.flows.get(at));
+    let edges = flows
+        .filter(|flow| di_of(plane, "BPMNEdge", &flow.id).is_none())
+        .map(|flow| edge_of(&di, &line, &flow.id, &flow.waypoints));
+    let written: Vec<String> = shapes.chain(edges).collect();
+    let between = format!("\n{}  ", splice::indent_of(&text, plane.start));
+    Ok(Cow::Owned(appended(&text, plane, &written.join(&between))))
+}
+
+/// The DI shape of the step `id`, of `kind`, at `x`, `y`, `width` and `height`.
+fn shape_of(di: &str, dc: &str, id: &str, kind: &str, at: (f64, f64, f64, f64)) -> String {
+    let (x, y, width, height) = at;
+    let id = codec::xml::escape(id);
     let expanded = if kind == "subProcess" {
         " isExpanded=\"true\""
     } else {
         ""
     };
-    let (shape, bounds) = (qualified(&di, "BPMNShape"), qualified(&dc, "Bounds"));
-    let snippet = format!(
+    let (shape, bounds) = (qualified(di, "BPMNShape"), qualified(dc, "Bounds"));
+    format!(
         "<{shape} id=\"{id}_di\" bpmnElement=\"{id}\"{expanded}><{bounds} x=\"{x}\" y=\"{y}\" \
          width=\"{width}\" height=\"{height}\"/></{shape}>"
-    );
+    )
+}
+
+/// The DI edge of the flow `id` through `points`.
+fn edge_of(di: &str, line: &str, id: &str, points: &[(f64, f64)]) -> String {
+    let id = codec::xml::escape(id);
+    let edge = qualified(di, "BPMNEdge");
+    let points = waypoints(line, points);
+    format!("<{edge} id=\"{id}_di\" bpmnElement=\"{id}\">{points}</{edge}>")
+}
+
+fn waypoints(line: &str, points: &[(f64, f64)]) -> String {
+    let point = qualified(line, "waypoint");
+    points.iter().fold(String::new(), |written, (x, y)| {
+        written + &format!("<{point} x=\"{x}\" y=\"{y}\"/>")
+    })
+}
+
+/// A design that draws on no plane, refused.
+fn no_plane() -> BpmnError {
+    BpmnError::new("the design has no BPMN plane")
+}
+
+/// The shape of `id`, of `kind`, drawn at `at`.
+fn shaped(text: &str, id: &str, kind: &str, (x, y): (f64, f64)) -> Result<String, BpmnError> {
+    let (text, di, dc) = with_plane(text)?;
+    let root = document::read(&text)?;
+    let plane = plane(&root).ok_or_else(no_plane)?;
+    let (width, height) = size(kind);
+    let snippet = shape_of(&di, &dc, id, kind, (x, y, width, height));
     Ok(appended(&text, plane, &snippet))
 }
 
 /// The shape of `id` moved to `at`, and every flow touching it routed again.
 pub(super) fn moved(text: &str, id: &str, at: (f64, f64)) -> Result<String, BpmnError> {
-    let (mut text, _, _) = with_plane(text)?;
+    let (mut text, _, _) = with_plane(&laid(text)?)?;
     let root = document::read(&text)?;
     let kind = named(&root, id)?.name.as_str();
     let bounds = plane(&root)
@@ -187,8 +236,11 @@ fn touching<'r>(root: &'r Element, id: &str) -> Vec<&'r str> {
         .collect()
 }
 
+/// Where a step is drawn: its left, top, width and height.
+type Bounds = (f64, f64, f64, f64);
+
 /// The bounds `id` is drawn at.
-fn bounds_of(root: &Element, id: &str) -> Option<(f64, f64, f64, f64)> {
+fn bounds_of(root: &Element, id: &str) -> Option<Bounds> {
     let bounds = plane(root)
         .and_then(|plane| di_of(plane, "BPMNShape", id))
         .and_then(|shape| shape.child(DC, "Bounds"))?;
@@ -196,14 +248,23 @@ fn bounds_of(root: &Element, id: &str) -> Option<(f64, f64, f64, f64)> {
     Some((read("x")?, read("y")?, read("width")?, read("height")?))
 }
 
-/// The edge of `flow` drawn again, straight from its source's right side
-/// to its target's left.
+/// The edge of `flow` drawn again between its ends where they stand now, at
+/// right angles, down where it went down before.
 fn routed(text: &str, flow: &str) -> Result<String, BpmnError> {
     let (mut text, di, _) = with_plane(text)?;
     let (text_di, waypoint_prefix) = bound(&text, DI, "di")?;
     if let Cow::Owned(text_di) = text_di {
         text = text_di;
     }
+    let went_down = {
+        let root = document::read(&text)?;
+        let edge = plane(&root).and_then(|plane| di_of(plane, "BPMNEdge", flow));
+        let mut points = edge
+            .into_iter()
+            .flat_map(|edge| edge.children_named(DI, "waypoint"));
+        let first = points.next().and_then(|point| point.attribute("x"));
+        first.is_some() && first == points.next().and_then(|point| point.attribute("x"))
+    };
     loop {
         let root = document::read(&text)?;
         let old = plane(&root)
@@ -224,29 +285,62 @@ fn routed(text: &str, flow: &str) -> Result<String, BpmnError> {
             .attribute("targetRef")
             .and_then(|t| bounds_of(&root, t)),
     );
-    let (Some((sx, sy, sw, sh)), Some((tx, ty, _, th))) = ends else {
+    let (Some(from), Some(to)) = ends else {
         return Ok(text);
     };
-    let point = qualified(&waypoint_prefix, "waypoint");
-    let points = format!(
-        "<{point} x=\"{}\" y=\"{}\"/><{point} x=\"{tx}\" y=\"{}\"/>",
-        sx + sw,
-        sy + sh / 2.0,
-        ty + th / 2.0
-    );
+    let points = way(from, to, went_down);
+
     let plane = plane(&root).ok_or_else(no_plane)?;
     Ok(if let Some(edge) = di_of(plane, "BPMNEdge", flow) {
-        appended(&text, edge, &points)
+        appended(&text, edge, &waypoints(&waypoint_prefix, &points))
     } else {
-        let edge = qualified(&di, "BPMNEdge");
-        let snippet = format!("<{edge} id=\"{flow}_di\" bpmnElement=\"{flow}\">{points}</{edge}>");
+        let snippet = edge_of(&di, &waypoint_prefix, flow, &points);
         appended(&text, plane, &snippet)
     })
 }
 
+/// The points a flow goes through from one step's bounds to another's: down or
+/// across, whichever has the more room between them, down where it `went_down`
+/// and still can, and else around their right.
+fn way(from: Bounds, to: Bounds, went_down: bool) -> Vec<(f64, f64)> {
+    let ((sx, sy, sw, sh), (tx, ty, tw, th)) = (from, to);
+    let (beneath, beside) = (ty - (sy + sh), tx - (sx + sw));
+    let (start, end) = (
+        (sx + sw / 2.0, sy + sh / 2.0),
+        (tx + tw / 2.0, ty + th / 2.0),
+    );
+    let straight = |one: f64, other: f64| one.total_cmp(&other).is_eq();
+    if beneath >= 0.0 && (went_down || beneath >= beside) {
+        let turn = sy + sh + (beneath / 2.0).floor();
+        let mut points = vec![(start.0, sy + sh)];
+        if !straight(start.0, end.0) {
+            points.extend([(start.0, turn), (end.0, turn)]);
+        }
+        points.push((end.0, ty));
+        return points;
+    }
+    if beside >= 0.0 {
+        let turn = sx + sw + (beside / 2.0).floor();
+        let mut points = vec![(sx + sw, start.1)];
+        if !straight(start.1, end.1) {
+            points.extend([(turn, start.1), (turn, end.1)]);
+        }
+        points.push((tx, end.1));
+        return points;
+    }
+    let around = (sx + sw).max(tx + tw) + 30.0;
+    vec![
+        (sx + sw, start.1),
+        (around, start.1),
+        (around, end.1),
+        (tx + tw, end.1),
+    ]
+}
+
 /// `source` connected to `target` by a new sequence flow.
 pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, BpmnError> {
-    let (text, model) = bound(text, MODEL, "bpmn")?;
+    let text = laid(text)?;
+    let (text, model) = bound(&text, MODEL, "bpmn")?;
     let root = document::read(&text)?;
     named(&root, target)?;
     let holder = holder_of(&root, source)?;
@@ -266,6 +360,7 @@ pub(super) fn connect(text: &str, source: &str, target: &str) -> Result<String, 
 /// element drawing any of them; a gateway whose default was one of its
 /// flows has none.
 pub(super) fn remove(text: &str, id: &str) -> Result<String, BpmnError> {
+    let text = &laid(text)?;
     let root = document::read(text)?;
     named(&root, id)?;
     let mut gone = vec![id];

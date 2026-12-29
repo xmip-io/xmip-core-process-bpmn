@@ -13,7 +13,10 @@ use crate::document::{self, Element};
 use crate::extension::{self, XMIP};
 use crate::schema::{BPMN_DI, DC, DI, MODEL};
 
+mod arrange;
 mod presentation;
+pub(crate) use arrange::Arranged;
+use arrange::Standing;
 pub use presentation::{Figure, KINDS, Presentation, Property};
 
 /// The design as drawn.
@@ -102,6 +105,22 @@ pub struct Problem {
 /// It is not XML, or no BPMN definitions.
 pub fn diagram(text: &str) -> Result<Diagram, String> {
     let root = document::read(text)?;
+    let (mut drawn, _) = arranged(&root)?;
+    if !drawn.process.is_empty() {
+        drawn.problems = match compile::compile(text, &NoResources) {
+            Ok(_) => Vec::new(),
+            Err(refusals) => refusals.into_iter().map(problem).collect(),
+        };
+    }
+    Ok(drawn)
+}
+
+/// The design `root` holds with every step where it stands, and which of
+/// them, and of the flows, its BPMN DI does not place.
+///
+/// # Errors
+/// It is no BPMN definitions.
+pub(crate) fn arranged(root: &Element) -> Result<(Diagram, Arranged), String> {
     if !root.is(MODEL, "definitions") {
         return Err("a BPMN 2.0 design is a bpmn:definitions document".to_string());
     }
@@ -122,30 +141,25 @@ pub fn diagram(text: &str) -> Result<Diagram, String> {
         ..Diagram::default()
     };
     let Some(process) = process else {
-        return Ok(drawn);
+        return Ok((drawn, Arranged::default()));
     };
     drawn.process = process.label().to_string();
     let plane = root
         .children_named(BPMN_DI, "BPMNDiagram")
         .find_map(|diagram| diagram.child(BPMN_DI, "BPMNPlane"));
-    collect(process, None, plane, &mut drawn);
-    drawn.problems = match compile::compile(text, &NoResources) {
-        Ok(_) => Vec::new(),
-        Err(refusals) => refusals.into_iter().map(problem).collect(),
-    };
-    let right = drawn
-        .nodes
-        .iter()
-        .map(|n| n.x + n.width)
-        .fold(0.0, f64::max);
-    let bottom = drawn
-        .nodes
-        .iter()
-        .map(|n| n.y + n.height)
-        .fold(0.0, f64::max);
+    let mut standing = Vec::new();
+    collect(process, None, plane, &mut drawn, &mut standing);
+    let arranged = arrange::arrange(&mut drawn, &standing);
+    let corners = drawn.nodes.iter().map(|n| (n.x + n.width, n.y + n.height));
+    let turns = drawn.flows.iter().flat_map(|f| f.waypoints.iter().copied());
+    let (right, bottom) = corners
+        .chain(turns)
+        .fold((0.0, 0.0), |far: (f64, f64), at| {
+            (far.0.max(at.0), far.1.max(at.1))
+        });
     drawn.width = right + 40.0;
     drawn.height = bottom + 40.0;
-    Ok(drawn)
+    Ok((drawn, arranged))
 }
 
 fn problem(refusal: Refusal) -> Problem {
@@ -157,9 +171,10 @@ fn problem(refusal: Refusal) -> Problem {
 
 fn collect(
     container: &Element,
-    parent: Option<&str>,
+    parent: Option<(usize, &str)>,
     plane: Option<&Element>,
     drawn: &mut Diagram,
+    standing: &mut Vec<Standing>,
 ) {
     for child in container.children.iter().filter(|c| c.namespace == MODEL) {
         let Some(id) = child.attribute("id") else {
@@ -173,9 +188,18 @@ fn collect(
             continue;
         }
         let at = drawn.nodes.len();
-        drawn.nodes.push(shape(child, id, parent, plane, at));
+        let bounds = plane
+            .and_then(|plane| di_of(plane, "BPMNShape", id))
+            .and_then(|shape| shape.child(DC, "Bounds"));
+        standing.push(Standing {
+            parent: parent.map(|(at, _)| at),
+            placed: bounds.is_some(),
+        });
+        drawn
+            .nodes
+            .push(shape(child, id, parent.map(|(_, id)| id), bounds));
         if child.name == "subProcess" {
-            collect(child, Some(id), plane, drawn);
+            collect(child, Some((at, id)), plane, drawn, standing);
         }
     }
 }
@@ -187,13 +211,9 @@ fn is_flow_node(name: &str) -> bool {
         || matches!(name, "task" | "subProcess" | "transaction" | "callActivity")
 }
 
-fn shape(
-    element: &Element,
-    id: &str,
-    parent: Option<&str>,
-    plane: Option<&Element>,
-    at: usize,
-) -> Shape {
+/// The step `element`, where `bounds` place it; one they do not is placed by
+/// [`arrange`].
+fn shape(element: &Element, id: &str, parent: Option<&str>, bounds: Option<&Element>) -> Shape {
     let definition = element
         .children
         .iter()
@@ -207,23 +227,19 @@ fn shape(
     };
     let presentation = Presentation::of(kind);
     let (default_width, default_height) = presentation.size();
-    let bounds = plane
-        .and_then(|plane| di_of(plane, "BPMNShape", id))
-        .and_then(|shape| shape.child(DC, "Bounds"));
     let number = |name: &str, fallback: f64| {
         bounds
             .and_then(|b| b.attribute(name))
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(fallback)
     };
-    let column = f64::from(u32::try_from(at).unwrap_or(0));
     Shape {
         id: id.to_string(),
         kind: kind.to_string(),
         presentation,
         name: element.attribute("name").unwrap_or_default().to_string(),
-        x: number("x", 40.0 + column * 140.0),
-        y: number("y", 80.0),
+        x: number("x", 0.0),
+        y: number("y", 0.0),
         width: number("width", default_width),
         height: number("height", default_height),
         parent: parent.map(str::to_string),

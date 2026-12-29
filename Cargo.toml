@@ -19,10 +19,9 @@ expression = { workspace = true }
 # namespaces resolved; and a timer's ISO 8601 date and duration, read by the
 # estate's one calendar.
 codec = { workspace = true }
-# The designer's view and edits cross to the runtime's exports as JSON.
+# A view and an edit cross the design format's C boundary as JSON, in memory
+# only (`xmip_module.h` section 16).
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
 serde_json = "1"
 
 [lints]

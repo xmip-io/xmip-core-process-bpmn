@@ -22,6 +22,11 @@ use crate::splice::{self, appended, attributed, find, parent_of, prepended, remo
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "edit", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
+    /// A design begun in a file that holds none yet, for the Work Process
+    /// called `process`.
+    Begin {
+        process: String,
+    },
     /// A step of `kind` ([`crate::diagram::KINDS`]) at `x`, `y`, in the
     /// subprocess `within` or the process, or on the activity `attached`.
     Add {
@@ -124,6 +129,7 @@ pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
 
 fn edited(text: &str, edit: &Edit) -> Result<String, BpmnError> {
     match edit {
+        Edit::Begin { process } => begun(text, process),
         Edit::Add {
             kind,
             x,
@@ -153,6 +159,29 @@ fn edited(text: &str, edit: &Edit) -> Result<String, BpmnError> {
         Edit::Timer { id, duration } => timed(text, id, duration),
         Edit::Remove { id } => drawing::remove(text, id),
     }
+}
+
+/// An empty design of the process called `name`, where `text` holds none.
+/// The process's identifier is the letters and digits of its name, one word
+/// an XML identifier may be, and what the compiled unit is called.
+fn begun(text: &str, name: &str) -> Result<String, BpmnError> {
+    if !text.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Err(BpmnError::new(
+            "the file holds a design already; nothing was begun in it".to_string(),
+        ));
+    }
+    let mut id: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    if !id.starts_with(char::is_alphabetic) {
+        id.insert_str(0, "Process");
+    }
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <bpmn:definitions xmlns:bpmn=\"{MODEL}\" targetNamespace=\"{XMIP}\">\n  \
+         <bpmn:process id=\"{}\" name=\"{}\" isExecutable=\"true\">\n  </bpmn:process>\n\
+         </bpmn:definitions>\n",
+        codec::xml::escape(&id),
+        codec::xml::escape(name),
+    ))
 }
 
 pub(crate) fn named<'a>(root: &'a Element, id: &str) -> Result<&'a Element, BpmnError> {
