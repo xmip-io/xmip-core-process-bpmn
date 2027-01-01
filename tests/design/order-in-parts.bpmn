@@ -121,7 +121,7 @@
       <bpmn:sequenceFlow id="D8" sourceRef="TakeReturned" targetRef="Credit"/>
       <bpmn:sequenceFlow id="D9" sourceRef="Credit" targetRef="Done"/>
       <bpmn:sequenceFlow id="Finished" sourceRef="Done" targetRef="AllAccepted">
-        <bpmn:conditionExpression language="urn:xmip:expression">workprocess.Accepted &gt;= workprocess.Ordered</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">workprocess.Accepted &gt;= workprocess.Ordered as f64</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="NotYet" sourceRef="Done" targetRef="Again"/>
     </bpmn:subProcess>
