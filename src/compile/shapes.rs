@@ -8,6 +8,7 @@ use super::{Builder, Shaped, definitions, pass};
 use crate::document::Element;
 use crate::extension;
 use crate::leads::Lead;
+use crate::schema::MODEL;
 use crate::timer;
 
 impl<'d> Builder<'d> {
@@ -90,7 +91,11 @@ impl<'d> Builder<'d> {
     }
 
     pub(super) fn service(&mut self, element: &'d Element) -> Option<Shaped<'d>> {
-        if !extension::assignments(element).is_empty() {
+        if element
+            .children_named(MODEL, "dataOutputAssociation")
+            .next()
+            .is_some()
+        {
             self.refuse(
                 element,
                 "a service task calls a unit; draw a task for assignments",

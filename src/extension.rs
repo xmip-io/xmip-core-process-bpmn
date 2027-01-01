@@ -29,7 +29,7 @@
 //! design, so every Work Process following it agrees on them.
 
 use assign::{Assignment, AssignmentValue};
-use expression::Value;
+use expression::{Computed, MESSAGE, Name, Operand, Value, context_key};
 use process::Refusal;
 use process::program::{Call, Due};
 use xcore::ScalarValue;
@@ -128,35 +128,51 @@ pub fn batch(at: &Element, batch: &Element) -> Result<(u32, Option<Due>), Refusa
     Ok((most, within))
 }
 
-/// The assignments of `task`'s data output associations, in order: each
-/// `to` a context name, each `from` a literal or a context name.
-pub fn assignments(task: &Element) -> Vec<Assignment> {
-    task.children_named(MODEL, "dataOutputAssociation")
-        .flat_map(assigned)
-        .collect()
+/// The assignments of `task`'s data output associations, in order, as
+/// [`assigned`] reads each.
+///
+/// # Errors
+/// As [`assigned`].
+pub fn assignments(task: &Element) -> Result<Vec<Assignment>, Refusal> {
+    let mut assignments = Vec::new();
+    for association in task.children_named(MODEL, "dataOutputAssociation") {
+        assignments.extend(assigned(task, association)?);
+    }
+    Ok(assignments)
 }
 
-/// The assignments of one data output association, as [`assignments`]
-/// reads them.
-#[must_use]
-pub fn assigned(association: &Element) -> Vec<Assignment> {
-    association
-        .children_named(MODEL, "assignment")
-        .filter_map(|assignment| {
-            let from = assignment.child(MODEL, "from")?.text.trim().to_string();
-            let to = assignment.child(MODEL, "to")?.text.trim().to_string();
-            Some(Assignment {
-                target_key: to.into(),
-                value: source(&from),
-            })
+/// The assignments of `association`, one data output of the task `at`:
+/// each `to` a property of the Message the task makes, `message.Status`,
+/// each `from` a value in Xmip's expression language.
+///
+/// # Errors
+/// As [`computed`], a `from` that is no value, or a `to` that is no
+/// property of a Message: what the incoming stream had is never set.
+pub fn assigned(at: &Element, association: &Element) -> Result<Vec<Assignment>, Refusal> {
+    let refused = |why: String| Refusal::new(at.label(), why);
+    computed(at, association)?
+        .into_iter()
+        .map(|(from, to)| {
+            let to = Name::parse(&to)
+                .map_err(|why| refused(format!("an assignment's to is no name: {why}")))?;
+            if to.root() != MESSAGE {
+                return Err(refused(format!(
+                    "it assigns {to}; a task sets {MESSAGE}.<name>, or a data object of its own"
+                )));
+            }
+            let target_key = context_key(&to)
+                .map_err(|why| refused(format!("it assigns {to}: {why}")))?
+                .into();
+            let value = source(&from)
+                .map_err(|why| refused(format!("it assigns {to} from a value that {why}")))?;
+            Ok(Assignment { target_key, value })
         })
         .collect()
 }
 
-/// What each assignment of `association`, which targets a data object,
-/// computes its value from: its `from`, a value in Xmip's expression
-/// language, and its `to`, empty where it names none (ADR-0066, amendment
-/// 2026-11-25).
+/// What each assignment of `association` computes its value from: its
+/// `from`, a value in Xmip's expression language, and its `to`, empty where
+/// it names none (ADR-0066, amendment 2026-11-25).
 ///
 /// # Errors
 /// An assignment with no `from`, or a `from` written in another language.
@@ -165,15 +181,12 @@ pub fn computed(at: &Element, association: &Element) -> Result<Vec<(String, Stri
         .children_named(MODEL, "assignment")
         .map(|assignment| {
             let Some(from) = assignment.child(MODEL, "from") else {
-                return Err(Refusal::new(
-                    at.label(),
-                    "an assignment it keeps has no from",
-                ));
+                return Err(Refusal::new(at.label(), "an assignment of its has no from"));
             };
             if let Some(language) = from.attribute("language")
                 && language != EXPRESSION
             {
-                let why = format!("a value it keeps is in '{language}'; Xmip reads '{EXPRESSION}'");
+                let why = format!("a value of its is in '{language}'; Xmip reads '{EXPRESSION}'");
                 return Err(Refusal::new(at.label(), why));
             }
             let to = assignment
@@ -184,17 +197,23 @@ pub fn computed(at: &Element, association: &Element) -> Result<Vec<(String, Stri
         .collect()
 }
 
-/// What an assignment's `from` is: a literal as the expression language
-/// spells one, else the context name it reads.
-fn source(from: &str) -> AssignmentValue {
-    if let Some(text) = from.strip_circumfix('\'', '\'') {
-        return AssignmentValue::Literal(ScalarValue::Text(text.replace("''", "'").into()));
-    }
-    match literal(from) {
-        Value::Integer(number) => AssignmentValue::Literal(ScalarValue::Integer(number)),
-        Value::Boolean(flag) => AssignmentValue::Literal(ScalarValue::Bool(flag)),
-        Value::Text(name) => AssignmentValue::Context(name),
-    }
+/// What an assignment's `from` is: a literal, a property of the Message
+/// Context copied as it is, or a value the Work Process computes.
+fn source(from: &str) -> Result<AssignmentValue, String> {
+    let computed = Computed::parse(from).map_err(|why| why.to_string())?;
+    Ok(match computed.operand() {
+        Operand::Literal(value) => AssignmentValue::Literal(match value {
+            Value::Text(text) => ScalarValue::Text(text.clone().into()),
+            Value::Integer(number) => ScalarValue::Integer(*number),
+            Value::Decimal(number) => ScalarValue::Decimal(number.get()),
+            Value::Boolean(flag) => ScalarValue::Bool(*flag),
+        }),
+        Operand::Name(name) => match context_key(name) {
+            Ok(key) => AssignmentValue::Context(key),
+            Err(_) => AssignmentValue::Computed(from.to_string()),
+        },
+        _ => AssignmentValue::Computed(from.to_string()),
+    })
 }
 
 /// A sequence flow's condition, in Xmip's expression language, compiled to

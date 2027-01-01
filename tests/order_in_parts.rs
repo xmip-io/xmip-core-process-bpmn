@@ -54,7 +54,10 @@ fn delivery(id: u128, lines: &str) -> Event {
     message(
         id,
         "A-1001",
-        &[("MessageType", "Delivery"), ("Lines", lines)],
+        &[
+            ("message.MessageType", "Delivery"),
+            ("message.Lines", lines),
+        ],
     )
 }
 
@@ -63,9 +66,9 @@ fn answer(id: u128, said: &str, lines: &str) -> Event {
         id,
         "A-1001",
         &[
-            ("MessageType", "Answer"),
-            ("Answer", said),
-            ("Lines", lines),
+            ("message.MessageType", "Answer"),
+            ("message.Answer", said),
+            ("message.Lines", lines),
         ],
     )
 }
@@ -83,7 +86,10 @@ fn the_design_declares_its_values_and_reads_only_the_messages_own() {
     assert_eq!(program.sets, ["Order"]);
     let mut reads = flow.declared().reads.clone();
     reads.sort();
-    assert_eq!(reads, ["Answer", "Lines", "MessageType"]);
+    assert_eq!(
+        reads,
+        ["message.Answer", "message.Lines", "message.MessageType"]
+    );
     let keeps = program
         .nodes
         .iter()
@@ -96,7 +102,11 @@ fn the_design_declares_its_values_and_reads_only_the_messages_own() {
 fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() {
     let flow = flow();
     let mut instance = Instance::new();
-    let order = message(1, "A-1001", &[("MessageType", "Order"), ("Lines", "3")]);
+    let order = message(
+        1,
+        "A-1001",
+        &[("message.MessageType", "Order"), ("message.Lines", "3")],
+    );
     let acts = flow
         .advance(&mut instance, &order, 0)
         .expect("the order should start the instance");
@@ -129,7 +139,7 @@ fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() 
         "one returned is credited"
     );
     assert_eq!(
-        turn(&message(7, "A-1001", &[("MessageType", "Note")])),
+        turn(&message(7, "A-1001", &[("message.MessageType", "Note")])),
         [] as [Act; 0]
     );
     assert_eq!(turn(&delivery(8, "1")), [] as [Act; 0]);
@@ -159,7 +169,11 @@ fn an_order_loops_back_to_its_wait_until_every_line_is_delivered_and_accepted() 
 fn thirty_days_after_the_order_its_deadline_raises_it_overdue() {
     let flow = flow();
     let mut instance = Instance::new();
-    let order = message(1, "A-1001", &[("MessageType", "Order"), ("Lines", "3")]);
+    let order = message(
+        1,
+        "A-1001",
+        &[("message.MessageType", "Order"), ("message.Lines", "3")],
+    );
     flow.advance(&mut instance, &order, 0)
         .expect("the order should start the instance");
     flow.advance(&mut instance, &delivery(2, "1"), 5)
@@ -210,32 +224,38 @@ fn a_task_keeps_values_or_assigns_the_messages_and_says_what_it_cannot_keep() {
         )
     };
     let assigning = "<bpmn:dataOutputAssociation id=\"A\"><bpmn:assignment>\
-                     <bpmn:from>'x'</bpmn:from><bpmn:to>Status</bpmn:to>\
+                     <bpmn:from>\"x\"</bpmn:from><bpmn:to>message.Status</bpmn:to>\
                      </bpmn:assignment></bpmn:dataOutputAssociation>";
     let task = |inner: &str| format!("<bpmn:task id=\"T\">{inner}</bpmn:task>");
 
     let program = Bpmn
         .compile(
-            &wrapped(&task(&keeping("coalesce(Count, 0) + 1", "Count"))),
+            &wrapped(&task(&keeping(
+                "workprocess.Count.unwrap_or(0) + 1",
+                "workprocess.Count",
+            ))),
             &NoResources,
         )
         .expect("the design should compile");
     assert_eq!(program.values, ["Count"]);
 
-    let both = refused(&task(&format!("{}{assigning}", keeping("1", "Count"))));
+    let both = refused(&task(&format!(
+        "{}{assigning}",
+        keeping("1", "workprocess.Count")
+    )));
     assert!(
         both.iter()
             .any(|r| r.at == "T" && r.why.contains("not both")),
         "{both:?}"
     );
-    let named = refused(&task(&keeping("1", "Total")));
+    let named = refused(&task(&keeping("1", "workprocess.Total")));
     assert!(
-        named
-            .iter()
-            .any(|r| r.why.contains("names 'Total', not 'Count'")),
+        named.iter().any(|r| r
+            .why
+            .contains("names 'workprocess.Total', not 'workprocess.Count'")),
         "{named:?}"
     );
-    let broken = refused(&task(&keeping("Count +", "Count")));
+    let broken = refused(&task(&keeping("workprocess.Count +", "workprocess.Count")));
     assert!(
         broken.iter().any(|r| r.why.contains("keeps a value that")),
         "{broken:?}"

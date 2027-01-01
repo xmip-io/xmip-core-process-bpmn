@@ -67,7 +67,7 @@ fn the_view_draws_every_step_and_flow_where_its_di_says() {
         .iter()
         .find(|f| f.id == "ToApproval")
         .expect("the flow should be drawn");
-    assert_eq!(approval.condition.as_deref(), Some("Amount > 1000"));
+    assert_eq!(approval.condition.as_deref(), Some("message.Amount > 1000"));
     assert_eq!(approval.waypoints.len(), 3);
     assert!(drawn.flows.iter().any(|f| f.id == "ToApprove" && f.default));
     assert!(drawn.problems.is_empty(), "{:?}", drawn.problems);
@@ -138,7 +138,7 @@ fn a_name_a_condition_a_default_and_a_timer_are_set_in_place() {
     );
     let (text, drawn) = edited(
         &text,
-        r#"{"edit":"condition","flow":"ToApproval","condition":"Amount > 5000 and Region = 'EU'"}"#,
+        r#"{"edit":"condition","flow":"ToApproval","condition":"message.Amount > 5000 && message.Region == \"EU\""}"#,
     );
     let flow = drawn
         .flows
@@ -147,7 +147,7 @@ fn a_name_a_condition_a_default_and_a_timer_are_set_in_place() {
         .expect("the flow should be drawn");
     assert_eq!(
         flow.condition.as_deref(),
-        Some("Amount > 5000 and Region = 'EU'")
+        Some("message.Amount > 5000 && message.Region == \"EU\"")
     );
     let (text, drawn) = edited(&text, r#"{"edit":"default","gateway":"Big"}"#);
     assert!(drawn.flows.iter().all(|f| !f.default));

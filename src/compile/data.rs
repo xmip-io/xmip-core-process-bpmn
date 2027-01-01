@@ -9,8 +9,8 @@
 //!   <bpmn:dataOutputAssociation id="CountDelivered">
 //!     <bpmn:targetRef>DeliveredRef</bpmn:targetRef>
 //!     <bpmn:assignment>
-//!       <bpmn:from language="urn:xmip:expression">Delivered + Quantity</bpmn:from>
-//!       <bpmn:to>Delivered</bpmn:to>
+//!       <bpmn:from language="urn:xmip:expression">workprocess.Delivered + message.Quantity</bpmn:from>
+//!       <bpmn:to>workprocess.Delivered</bpmn:to>
 //!     </bpmn:assignment>
 //!   </bpmn:dataOutputAssociation>
 //! </bpmn:task>
@@ -22,9 +22,10 @@
 //! keeps that value, computed from its assignment's `from` in Xmip's
 //! expression language over the current Message and the Instance's own
 //! values; one whose target is no data object assigns the Message's
-//! context as before, a new Message generation. A task does one or the
-//! other.
+//! properties, `message.Status`, a new Message generation (amendment
+//! 2026-12-31). A task does one or the other.
 
+use expression::{Name, WORK_PROCESS};
 use process::program::{Keep, Step, Work};
 
 use super::{Builder, Shaped, pass};
@@ -82,16 +83,23 @@ impl<'d> Builder<'d> {
             return None;
         }
         if !assigned.is_empty() {
-            let assignments = assigned.into_iter().flat_map(extension::assigned).collect();
-            let work = Work::Assign(assignments);
-            return Some((Step::Call { work, next: 0 }, Lead::Out("")));
+            return match extension::assignments(element) {
+                Ok(assignments) => {
+                    let work = Work::Assign(assignments);
+                    Some((Step::Call { work, next: 0 }, Lead::Out("")))
+                }
+                Err(refused) => {
+                    self.refusals.push(refused);
+                    None
+                }
+            };
         }
         let mut values = Vec::new();
         for association in kept {
             let value = target(association)
                 .and_then(|t| self.value_of(t))
                 .unwrap_or_default();
-            let name = self.values[value as usize].clone();
+            let name = Name::of(WORK_PROCESS, self.values[value as usize].as_str());
             let computed = match extension::computed(element, association) {
                 Ok(computed) => computed,
                 Err(refused) => {
@@ -100,7 +108,7 @@ impl<'d> Builder<'d> {
                 }
             };
             for (from, to) in computed {
-                if !to.is_empty() && to != name {
+                if !to.is_empty() && to != name.text() {
                     let why = format!("its assignment names '{to}', not '{name}', its target");
                     self.refuse(association, why);
                 }

@@ -84,7 +84,7 @@ fn the_order_approval_design_compiles_to_its_steps() {
     else {
         panic!("{:?}", step("Big"));
     };
-    assert_eq!(branches[0].condition, "Amount > 1000");
+    assert_eq!(branches[0].condition, "message.Amount > 1000");
     assert!(otherwise.is_some(), "the default flow is the otherwise");
     assert_matches!(
         step("Approve"),
@@ -127,7 +127,7 @@ fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
     let start = |amount: &str| {
         Event::Arrived(Arrival {
             message: 1,
-            values: vec![("Amount".into(), amount.into())],
+            values: vec![("message.Amount".into(), amount.into())],
             keys: vec![(0, "A1".into())],
         })
     };
@@ -142,7 +142,7 @@ fn the_compiled_design_runs_a_small_order_and_catches_a_declined_one() {
         node: *node,
         made: vec![Arrival {
             message: 2,
-            values: vec![("Amount".into(), "10".into())],
+            values: vec![("message.Amount".into(), "10".into())],
             keys: Vec::new(),
         }],
     };
@@ -285,7 +285,7 @@ fn a_design_that_does_not_hold_together_is_refused_in_words() {
          <bpmn:endEvent id=\"A\"/><bpmn:endEvent id=\"B\"/>\
          <bpmn:sequenceFlow id=\"F\" sourceRef=\"S\" targetRef=\"G\"/>\
          <bpmn:sequenceFlow id=\"FA\" sourceRef=\"G\" targetRef=\"A\">\
-         <bpmn:conditionExpression>Amount &gt;</bpmn:conditionExpression></bpmn:sequenceFlow>\
+         <bpmn:conditionExpression>message.Amount &gt;</bpmn:conditionExpression></bpmn:sequenceFlow>\
          <bpmn:sequenceFlow id=\"FB\" sourceRef=\"G\" targetRef=\"B\"/>",
     ));
     assert!(refused.iter().any(|r| r.at == "FA"), "{refused:?}");

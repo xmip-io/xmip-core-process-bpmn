@@ -45,8 +45,8 @@
     <bpmn:task id="Approve" name="Mark approved">
       <bpmn:dataOutputAssociation id="Status">
         <bpmn:assignment>
-          <bpmn:from>'approved'</bpmn:from>
-          <bpmn:to>Status</bpmn:to>
+          <bpmn:from>"approved"</bpmn:from>
+          <bpmn:to>message.Status</bpmn:to>
         </bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
@@ -58,7 +58,7 @@
     <bpmn:sequenceFlow id="F3" sourceRef="CheckDeclined" targetRef="Reject"/>
     <bpmn:sequenceFlow id="F4" sourceRef="Reject" targetRef="Rejected"/>
     <bpmn:sequenceFlow id="ToApproval" sourceRef="Big" targetRef="Approval">
-      <bpmn:conditionExpression language="urn:xmip:expression">Amount &gt; 1000</bpmn:conditionExpression>
+      <bpmn:conditionExpression language="urn:xmip:expression">message.Amount &gt; 1000</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="ToApprove" sourceRef="Big" targetRef="Approve"/>
     <bpmn:sequenceFlow id="F5" sourceRef="Approval" targetRef="Merge"/>

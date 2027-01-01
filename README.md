@@ -29,10 +29,11 @@ catch. **Data objects are the Instance's own values** (ADR-0066, amendment
 name, and a task whose `dataOutputAssociation` targets a data object or a
 `dataObjectReference` to one keeps it, its `assignment`'s `from` a value in
 Xmip's expression language computed over the current Message and the values
-kept, its `to` the data object's name; a task with no such target assigns the
-Message's context, a new Message generation, and a task does one or the other
-(`compile/data.rs`). A condition naming a data object reads the Instance's
-value, so a flow loops back to its wait until a count is reached.
+kept, its `to` the value kept, `workprocess.Delivered`; a task with no such
+target assigns a property of the Xmip Message, its `to` `message.Status`, a new
+Xmip Message generation, and a task does one or the other
+(`compile/data.rs`). A condition reads the Instance's value as
+`workprocess.Delivered` and the Xmip Message's as `message.Quantity`, so a flow loops back to its wait until a count is reached.
 **What it refuses, in words naming the element**: compensation,
 transactions and cancel events; user and manual tasks; business-rule and
 script tasks; call activities; inclusive, complex and event-based gateways;

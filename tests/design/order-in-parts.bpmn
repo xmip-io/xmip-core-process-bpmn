@@ -23,22 +23,22 @@
       <bpmn:dataOutputAssociation id="NoteOrdered">
         <bpmn:targetRef>OrderedRef</bpmn:targetRef>
         <bpmn:assignment>
-          <bpmn:from language="urn:xmip:expression">Lines</bpmn:from>
-          <bpmn:to>Ordered</bpmn:to>
+          <bpmn:from language="urn:xmip:expression">message.Lines</bpmn:from>
+          <bpmn:to>workprocess.Ordered</bpmn:to>
         </bpmn:assignment>
       </bpmn:dataOutputAssociation>
       <bpmn:dataOutputAssociation id="NoteDelivered">
         <bpmn:targetRef>DeliveredRef</bpmn:targetRef>
         <bpmn:assignment>
           <bpmn:from language="urn:xmip:expression">0</bpmn:from>
-          <bpmn:to>Delivered</bpmn:to>
+          <bpmn:to>workprocess.Delivered</bpmn:to>
         </bpmn:assignment>
       </bpmn:dataOutputAssociation>
       <bpmn:dataOutputAssociation id="NoteAccepted">
         <bpmn:targetRef>AcceptedRef</bpmn:targetRef>
         <bpmn:assignment>
           <bpmn:from language="urn:xmip:expression">0</bpmn:from>
-          <bpmn:to>Accepted</bpmn:to>
+          <bpmn:to>workprocess.Accepted</bpmn:to>
         </bpmn:assignment>
       </bpmn:dataOutputAssociation>
     </bpmn:task>
@@ -55,8 +55,8 @@
         <bpmn:dataOutputAssociation id="Delivered">
           <bpmn:targetRef>DeliveredRef</bpmn:targetRef>
           <bpmn:assignment>
-            <bpmn:from language="urn:xmip:expression">Delivered + Lines</bpmn:from>
-            <bpmn:to>Delivered</bpmn:to>
+            <bpmn:from language="urn:xmip:expression">workprocess.Delivered + message.Lines</bpmn:from>
+            <bpmn:to>workprocess.Delivered</bpmn:to>
           </bpmn:assignment>
         </bpmn:dataOutputAssociation>
       </bpmn:task>
@@ -64,8 +64,8 @@
         <bpmn:dataOutputAssociation id="Accepted">
           <bpmn:targetRef>AcceptedRef</bpmn:targetRef>
           <bpmn:assignment>
-            <bpmn:from language="urn:xmip:expression">Accepted + Lines</bpmn:from>
-            <bpmn:to>Accepted</bpmn:to>
+            <bpmn:from language="urn:xmip:expression">workprocess.Accepted + message.Lines</bpmn:from>
+            <bpmn:to>workprocess.Accepted</bpmn:to>
           </bpmn:assignment>
         </bpmn:dataOutputAssociation>
       </bpmn:task>
@@ -73,8 +73,8 @@
         <bpmn:dataOutputAssociation id="Refused">
           <bpmn:targetRef>DeliveredRef</bpmn:targetRef>
           <bpmn:assignment>
-            <bpmn:from language="urn:xmip:expression">Delivered - Lines</bpmn:from>
-            <bpmn:to>Delivered</bpmn:to>
+            <bpmn:from language="urn:xmip:expression">workprocess.Delivered - message.Lines</bpmn:from>
+            <bpmn:to>workprocess.Delivered</bpmn:to>
           </bpmn:assignment>
         </bpmn:dataOutputAssociation>
       </bpmn:task>
@@ -83,15 +83,15 @@
         <bpmn:dataOutputAssociation id="ReturnedDelivered">
           <bpmn:targetRef>DeliveredRef</bpmn:targetRef>
           <bpmn:assignment>
-            <bpmn:from language="urn:xmip:expression">Delivered - Lines</bpmn:from>
-            <bpmn:to>Delivered</bpmn:to>
+            <bpmn:from language="urn:xmip:expression">workprocess.Delivered - message.Lines</bpmn:from>
+            <bpmn:to>workprocess.Delivered</bpmn:to>
           </bpmn:assignment>
         </bpmn:dataOutputAssociation>
         <bpmn:dataOutputAssociation id="ReturnedAccepted">
           <bpmn:targetRef>AcceptedRef</bpmn:targetRef>
           <bpmn:assignment>
-            <bpmn:from language="urn:xmip:expression">Accepted - Lines</bpmn:from>
-            <bpmn:to>Accepted</bpmn:to>
+            <bpmn:from language="urn:xmip:expression">workprocess.Accepted - message.Lines</bpmn:from>
+            <bpmn:to>workprocess.Accepted</bpmn:to>
           </bpmn:assignment>
         </bpmn:dataOutputAssociation>
       </bpmn:task>
@@ -102,16 +102,16 @@
       <bpmn:sequenceFlow id="D2" sourceRef="Again" targetRef="Wait"/>
       <bpmn:sequenceFlow id="D3" sourceRef="Wait" targetRef="Which"/>
       <bpmn:sequenceFlow id="IsDelivery" sourceRef="Which" targetRef="CountDelivery">
-        <bpmn:conditionExpression language="urn:xmip:expression">MessageType = 'Delivery'</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">message.MessageType == "Delivery"</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="IsAccept" sourceRef="Which" targetRef="CountAccepted">
-        <bpmn:conditionExpression language="urn:xmip:expression">MessageType = 'Answer' and Answer = 'accept'</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">message.MessageType == "Answer" &amp;&amp; message.Answer == "accept"</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="IsRefuse" sourceRef="Which" targetRef="TakeRefused">
-        <bpmn:conditionExpression language="urn:xmip:expression">MessageType = 'Answer' and Answer = 'refuse'</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">message.MessageType == "Answer" &amp;&amp; message.Answer == "refuse"</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="IsReturn" sourceRef="Which" targetRef="TakeReturned">
-        <bpmn:conditionExpression language="urn:xmip:expression">MessageType = 'Answer' and Answer = 'return'</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">message.MessageType == "Answer" &amp;&amp; message.Answer == "return"</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="Other" sourceRef="Which" targetRef="Done"/>
       <bpmn:sequenceFlow id="D4" sourceRef="CountDelivery" targetRef="Done"/>
@@ -121,7 +121,7 @@
       <bpmn:sequenceFlow id="D8" sourceRef="TakeReturned" targetRef="Credit"/>
       <bpmn:sequenceFlow id="D9" sourceRef="Credit" targetRef="Done"/>
       <bpmn:sequenceFlow id="Finished" sourceRef="Done" targetRef="AllAccepted">
-        <bpmn:conditionExpression language="urn:xmip:expression">Accepted &gt;= Ordered</bpmn:conditionExpression>
+        <bpmn:conditionExpression language="urn:xmip:expression">workprocess.Accepted &gt;= workprocess.Ordered</bpmn:conditionExpression>
       </bpmn:sequenceFlow>
       <bpmn:sequenceFlow id="NotYet" sourceRef="Done" targetRef="Again"/>
     </bpmn:subProcess>
